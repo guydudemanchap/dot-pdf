@@ -110,10 +110,14 @@ fun BarAction(
         active -> Dot.Accent
         else -> Dot.Fg
     }
+    val view = androidx.compose.ui.platform.LocalView.current
     Column(
         modifier
             .clip(BtnShape)
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(enabled = enabled) {
+                app.dotpdf.util.Haptics.tap(view)
+                onClick()
+            }
             .widthIn(min = 56.dp)
             .padding(horizontal = 6.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -280,31 +284,63 @@ fun SheetSurface(title: String, onClose: () -> Unit, modifier: Modifier = Modifi
 object Toaster {
     var message by mutableStateOf<String?>(null)
         private set
+    private var action by mutableStateOf<String?>(null)
+    private var onAction: (() -> Unit)? = null
     private var stamp by mutableStateOf(0L)
-    fun show(text: String) {
+
+    /** A short note at the bottom. With an action (like Undo) it stays a little longer. */
+    fun show(text: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
         message = text
+        action = actionLabel
+        this.onAction = onAction
         stamp = System.nanoTime()
+    }
+
+    private fun dismiss() {
+        message = null
+        action = null
+        onAction = null
     }
 
     @Composable
     fun Host(modifier: Modifier = Modifier) {
         val msg = message
+        val act = action
+        val view = androidx.compose.ui.platform.LocalView.current
         LaunchedEffect(stamp) {
             if (msg != null) {
-                delay(3200)
-                message = null
+                delay(if (act != null) 5500 else 3200)
+                dismiss()
             }
         }
         if (msg != null) {
-            Box(
+            Row(
                 modifier
                     .padding(horizontal = 16.dp)
                     .clip(BtnShape)
                     .background(Dot.Raise)
                     .border(1.dp, Dot.Line, BtnShape)
-                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                    .padding(start = 14.dp, end = if (act != null) 4.dp else 14.dp, top = 4.dp, bottom = 4.dp)
+                    .heightIn(min = 40.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(msg, style = DotType.body.copy(fontSize = 14.sp))
+                Text(msg, style = DotType.body.copy(fontSize = 14.sp), modifier = Modifier.weight(1f, fill = false).padding(vertical = 7.dp))
+                if (act != null) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        act.uppercase(),
+                        style = DotType.label.copy(color = Dot.Accent, fontSize = 11.sp),
+                        modifier = Modifier
+                            .clip(BtnShape)
+                            .clickable {
+                                val f = onAction
+                                dismiss()
+                                app.dotpdf.util.Haptics.confirm(view)
+                                f?.invoke()
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    )
+                }
             }
         }
     }

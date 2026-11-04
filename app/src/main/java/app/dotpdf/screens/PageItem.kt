@@ -69,12 +69,15 @@ import app.dotpdf.edit.TextEdit
 import app.dotpdf.edit.Tool
 import app.dotpdf.edit.nightColor
 import app.dotpdf.pdf.NormRect
+import app.dotpdf.pdf.PageLink
 import app.dotpdf.pdf.PageCache
 import app.dotpdf.pdf.PdfView
 import app.dotpdf.ui.Dot
 import app.dotpdf.ui.DotIcons
 import app.dotpdf.ui.DotsText
 import app.dotpdf.ui.GeistFamily
+import app.dotpdf.ui.Press
+import app.dotpdf.ui.classifyPress
 import app.dotpdf.util.pad2
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -94,8 +97,13 @@ private val RibbonShape = GenericShape { s, _ ->
 
 /** What the reader wants to hear about from a page. */
 class PageCallbacks(
-    val onTap: () -> Unit,
+    val onTap: (page: Int, x: Float, y: Float) -> Unit,
     val onDoubleTap: () -> Unit,
+    val onLongPress: (page: Int, x: Float, y: Float) -> Unit,
+    /** [which] is 0 for the start handle, 1 for the end handle. */
+    val onHandleDrag: (page: Int, which: Int, x: Float, y: Float) -> Unit,
+    val onHandleEnd: () -> Unit,
+    val onSelectionTap: () -> Unit,
     val onPlaceText: (page: Int, x: Float, y: Float) -> Unit,
     val onEditText: (id: Long) -> Unit,
     val onCommitInk: (page: Int, points: List<Offset>) -> Unit,
@@ -123,6 +131,8 @@ fun PageItem(
     draftStyle: InkStyle,
     tool: Tool,
     hits: List<NormRect>,
+    links: List<PageLink>,
+    selection: List<NormRect>,
     marked: Boolean,
     isCurrent: Boolean,
     callbacks: PageCallbacks,
@@ -145,6 +155,7 @@ fun PageItem(
         }
     }
     val cb by rememberUpdatedState(callbacks)
+    val selState = rememberUpdatedState(selection)
     val image = remember(bmp) { bmp?.asImageBitmap() }
 
     Column {
@@ -177,6 +188,23 @@ fun PageItem(
                 }
             }
 
+            // Links get a quiet dotted underline so you can tell they're there.
+            if (links.isNotEmpty() && tool == Tool.NONE) {
+                Canvas(Modifier.fillMaxSize()) {
+                    val step = 5.dp.toPx()
+                    val dot = 0.9.dp.toPx()
+                    for (l in links) {
+                        val y = l.rect.b * size.height + 1.dp.toPx()
+                        var x = l.rect.l * size.width + dot
+                        val end = l.rect.r * size.width
+                        while (x <= end) {
+                            drawCircle(Dot.Accent.copy(alpha = 0.85f), radius = dot, center = Offset(x, y))
+                            x += step
+                        }
+                    }
+                }
+            }
+
             val inks = pageEdits.filterIsInstance<InkEdit>()
             if (inks.isNotEmpty() || draft?.page == index) {
                 Canvas(Modifier.fillMaxSize()) {
@@ -205,13 +233,41 @@ fun PageItem(
                 }
             }
 
-            when (tool) {
-                Tool.PEN, Tool.MARKER, Tool.ERASER -> Box(
+            // Selected text: a soft orange wash and two handles.
+            if (selection.isNotEmpty()) {
+                Canvas(Modifier.fillMaxSize()) {
+                    for (r in selection) {
+                        drawRect(
+                            Dot.Accent.copy(alpha = 0.3f),
+                            topLeft = Offset(r.l * size.width, r.t * size.height),
+                            size = Size((r.r - r.l) * size.width, (r.b - r.t) * size.height),
+                        )
+                    }
+                    val stem = 2.dp.toPx()
+                    val knob = 6.dp.toPx()
+                    val a = selection.first()
+                    val b = selection.last()
+                    for ((x, r) in listOf(a.l * size.width to a, b.r * size.width to b)) {
+                        drawRect(Dot.Accent, topLeft = Offset(x - stem / 2f, r.t * size.height), size = Size(stem, (r.b - r.t) * size.height))
+                        drawCircle(Dot.Accent, radius = knob, center = Offset(x, r.b * size.height + knob))
+                    }
+                }
+            }
+
+            when {
+                tool == Tool.PEN || tool == Tool.MARKER || tool == Tool.ERASER -> Box(
                     Modifier.fillMaxSize().pointerInput(tool, index) { drawGesture(index, tool) { cb } },
                 )
-                Tool.NONE -> Box(
+                tool == Tool.NONE && selection.isNotEmpty() -> Box(
+                    Modifier.fillMaxSize().pointerInput(index) { selectionGesture(index, { selState.value }) { cb } },
+                )
+                tool == Tool.NONE -> Box(
                     Modifier.fillMaxSize().pointerInput(index) {
-                        detectTapGestures(onTap = { cb.onTap() }, onDoubleTap = { cb.onDoubleTap() })
+                        detectTapGestures(
+                            onTap = { o -> cb.onTap(index, o.x / size.width, o.y / size.height) },
+                            onDoubleTap = { cb.onDoubleTap() },
+                            onLongPress = { o -> cb.onLongPress(index, o.x / size.width, o.y / size.height) },
+                        )
                     },
                 )
                 else -> Unit
@@ -253,6 +309,52 @@ private fun DrawScope.drawInk(points: List<Offset>, color: Int, width: Float, ma
         ),
         blendMode = if (marker && !night) BlendMode.Multiply else BlendMode.SrcOver,
     )
+}
+
+/**
+ * While text is selected: drag a handle to grow or shrink the selection, tap to clear it,
+ * hold to pick a different word. Anything else (a scroll) passes through.
+ */
+private suspend fun PointerInputScope.selectionGesture(index: Int, rects: () -> List<NormRect>, cb: () -> PageCallbacks) {
+    val grab = 34.dp.toPx()
+    val knob = 6.dp.toPx()
+    val lift = 16.dp.toPx()
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        val w = size.width.toFloat().coerceAtLeast(1f)
+        val h = size.height.toFloat().coerceAtLeast(1f)
+        val rs = rects()
+        var which = -1
+        if (rs.isNotEmpty()) {
+            val a = Offset(rs.first().l * w, rs.first().b * h + knob)
+            val b = Offset(rs.last().r * w, rs.last().b * h + knob)
+            val da = (down.position - a).getDistance()
+            val db = (down.position - b).getDistance()
+            which = when {
+                db <= grab && db <= da -> 1
+                da <= grab -> 0
+                else -> -1
+            }
+        }
+        if (which >= 0) {
+            down.consume()
+            while (true) {
+                val ev = awaitPointerEvent()
+                val c = ev.changes.firstOrNull { it.id == down.id } ?: break
+                if (!c.pressed) break
+                // The finger sits on the knob below the line, so aim a little higher.
+                cb().onHandleDrag(index, which, c.position.x / w, (c.position.y - lift) / h)
+                c.consume()
+            }
+            cb().onHandleEnd()
+        } else {
+            when (classifyPress(down)) {
+                Press.TAP -> cb().onSelectionTap()
+                Press.LONG -> cb().onLongPress(index, down.position.x / w, down.position.y / h)
+                Press.CANCEL -> Unit
+            }
+        }
+    }
 }
 
 /** One finger draws or erases; two fingers scroll the document. */

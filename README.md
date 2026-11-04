@@ -12,13 +12,17 @@ Every push to `main` builds a new APK automatically (see **Actions**). Newer bui
 
 ## What it does
 
-- **Read:** smooth scrolling, pinch and double-tap zoom, night pages, page marks with notes, contents, page thumbnails, find with highlights, read aloud, focus mode, resume where you stopped.
-- **Mark up:** pen, highlighter, eraser, text boxes, undo and redo. Edits are written into the PDF when you tap Save, and the original can be restored.
+- **Read:** smooth scrolling, pinch and double-tap zoom, night pages, page marks with notes, contents, page thumbnails, find with highlights, read aloud, focus mode, resume where you stopped. Links inside the PDF work, and a dot rail on the right edge scrubs through pages.
+- **Select text:** hold a word, drag the handles, then copy, share, highlight, underline or strike through.
+- **Mark up:** pen, highlighter, eraser, text boxes, undo and redo. Edits are written into the PDF when you tap Save, and the original can be restored. Your pen colours and last tool are remembered.
 - **Sign:** draw a signature once, place it on any page, move and resize it. Photos can be inserted the same way.
 - **Fill forms:** type into fields, tick boxes, pick options, and optionally lock the answers.
-- **Organize pages:** rotate, reorder, delete, extract to a new PDF, and add another PDF to the end.
+- **Pages:** hold any page for rotate, duplicate, insert blank, extract, share or save as image, and delete, each with Undo. Organize lets you drag pages to reorder, select many at once, and add another PDF.
 - **Tools:** scan with the camera (edge detection), photos to PDF, merge PDFs, compress, lock with a password, unlock locked PDFs.
 - **Open with:** appears in Android's "Open with" and Share menus for PDFs.
+- **Saves to your file:** PDFs opened with Open update the original file on your phone when you save. Turn this off per file from its menu in the library.
+- **Print:** through Android's print screen.
+- **Touch:** light ticks as pages pass, detents on the scrubber and when dragging pages, handle ticks while selecting, and a small dot-dot-click on Save. Off switch in Settings.
 - **App icon:** six icons to choose from in Settings (the sliders at the top of the library), switched without reinstalling.
 
 ## Built with

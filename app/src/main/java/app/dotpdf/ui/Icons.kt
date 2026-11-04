@@ -63,4 +63,10 @@ object DotIcons {
     val Up = line("up", "M5 15l7-7 7 7")
     val Down = line("down", "M5 9l7 7 7-7")
     val Sliders = line("sliders", "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4")
+    val Copy = line("copy", "M9 9h10v11H9zM5 15V4h10")
+    val Underline = line("underline", "M7 4v6a5 5 0 0 0 10 0V4M5 20h14")
+    val Strike = line("strike", "M4 12h16M16.5 7C15.6 5.5 14 4.8 12 4.8c-2.6 0-4.3 1.3-4.3 3.1M7.5 16.8c.9 1.5 2.6 2.4 4.6 2.4 2.6 0 4.3-1.3 4.3-3.2")
+    val Print = line("print", "M7 9V4h10v5M7 17H5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2M7 14h10v6H7z")
+    val Blank = line("blank", "M6 3h8l4 4v14H6zM14 3v4h4M12 11v6M9 14h6")
+    val Pages = line("pages", "M5 4h6v7H5zM13 4h6v7h-6zM5 13h6v7H5zM13 13h6v7h-6z")
 }

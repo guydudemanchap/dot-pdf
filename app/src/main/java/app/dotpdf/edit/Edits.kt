@@ -84,6 +84,13 @@ class EditSession {
         items.add(e)
     }
 
+    /** Several edits that undo together, like a highlight across three lines. */
+    fun addAll(list: List<Edit>) {
+        if (list.isEmpty()) return
+        checkpoint()
+        items.addAll(list)
+    }
+
     /** Replace without a checkpoint; used while dragging after a checkpoint at drag start. */
     fun update(e: Edit) {
         val i = items.indexOfFirst { it.id == e.id }

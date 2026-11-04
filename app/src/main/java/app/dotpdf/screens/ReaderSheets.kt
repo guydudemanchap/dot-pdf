@@ -4,7 +4,9 @@ import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -79,10 +81,14 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
-private fun DotSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
+fun DotSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
+    val view = androidx.compose.ui.platform.LocalView.current
     Switch(
         checked = checked,
-        onCheckedChange = onChange,
+        onCheckedChange = {
+            app.dotpdf.util.Haptics.toggle(view, it)
+            onChange(it)
+        },
         colors = SwitchDefaults.colors(
             checkedThumbColor = Color.Black,
             checkedTrackColor = Dot.Accent,
@@ -167,8 +173,9 @@ private fun highlight(text: String, query: String) = buildAnnotatedString {
 
 // ---------------------------------------------------------------- index
 
-enum class IndexTab { CONTENTS, PAGES, MARKS }
+enum class IndexTab { PAGES, CONTENTS, MARKS }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun IndexSheet(
     view: PdfView,
@@ -182,6 +189,8 @@ fun IndexSheet(
     onJump: (Int) -> Unit,
     onNote: (Int, String) -> Unit,
     onRemoveMark: (Int) -> Unit,
+    onOrganize: () -> Unit,
+    onPageMenu: (Int) -> Unit,
     onClose: () -> Unit,
 ) {
     var tab by remember { mutableStateOf(initialTab) }
@@ -191,7 +200,7 @@ fun IndexSheet(
     LaunchedEffect(outline) {
         if (outline != null && outline!!.isEmpty() && tab == IndexTab.CONTENTS) tab = IndexTab.PAGES
     }
-    SheetSurface("Index", onClose) {
+    SheetSurface("Pages", onClose) {
         Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             for (t in IndexTab.values()) {
                 val on = t == tab
@@ -231,7 +240,15 @@ fun IndexSheet(
                     }
                 }
             }
-            IndexTab.PAGES -> LazyVerticalGrid(
+            IndexTab.PAGES -> {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 18.dp, end = 12.dp, top = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Label("Tap to jump · hold for page actions", Modifier.weight(1f))
+                    DotButton("Organize", icon = DotIcons.Pages, onClick = onOrganize)
+                }
+                LazyVerticalGrid(
                 columns = GridCells.Adaptive(92.dp),
                 modifier = Modifier.weight(1f, fill = false).heightIn(min = 200.dp),
                 contentPadding = PaddingValues(16.dp),
@@ -239,7 +256,7 @@ fun IndexSheet(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 items(view.pageCount) { i ->
-                    Column(Modifier.clickable { onJump(i) }) {
+                    Column(Modifier.combinedClickable(onClick = { onJump(i) }, onLongClick = { onPageMenu(i) })) {
                         Thumb(view, i, version, night, Modifier.fillMaxWidth().aspectRatio(view.sizes[i].ratio), highlighted = i == current)
                         Spacer(Modifier.height(4.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -251,6 +268,7 @@ fun IndexSheet(
                         }
                     }
                 }
+            }
             }
             IndexTab.MARKS -> {
                 if (marks.isEmpty()) {
@@ -328,6 +346,7 @@ fun MoreSheet(
     onLock: () -> Unit,
     onShare: () -> Unit,
     onExport: () -> Unit,
+    onPrint: () -> Unit,
     onRestore: () -> Unit,
     onClose: () -> Unit,
 ) {
@@ -340,7 +359,7 @@ fun MoreSheet(
                 .padding(bottom = 10.dp),
         ) {
             if (hasForm) SheetRow(DotIcons.Form, "Fill form", hint = "Type into this PDF’s fields and tick its boxes", onClick = onForm)
-            SheetRow(DotIcons.Grid, "Organize pages", hint = "Rotate, reorder, delete, extract, or add another PDF", onClick = onPages)
+            SheetRow(DotIcons.Pages, "Organize pages", hint = "Drag to reorder, rotate, copy, delete, extract, add pages", onClick = onPages)
             SheetRow(DotIcons.Speaker, if (reading) "Stop reading" else "Read aloud", hint = "Reads from this page onward", onClick = onRead)
             SheetRow(DotIcons.Moon, "Night pages", hint = "White pages turn black, easier at night and on battery", trailing = { DotSwitch(night, onNight) }) { onNight(!night) }
             SheetRow(DotIcons.Screen, "Keep screen on", hint = "Stops the screen dimming while you read", trailing = { DotSwitch(keepOn, onKeepOn) }) { onKeepOn(!keepOn) }
@@ -350,6 +369,7 @@ fun MoreSheet(
             SheetRow(DotIcons.Lock, "Lock with password", hint = "Make a protected copy to send", onClick = onLock)
             SheetRow(DotIcons.Share, "Share", onClick = onShare)
             SheetRow(DotIcons.Export, "Save to Files", hint = "Put a copy anywhere on your phone", onClick = onExport)
+            SheetRow(DotIcons.Print, "Print", hint = "Any printer on your Wi-Fi, or Save as PDF", onClick = onPrint)
             if (hasOriginal) SheetRow(DotIcons.Restore, "Restore original", hint = "Undo every saved edit to this PDF", onClick = onRestore)
         }
     }
@@ -472,6 +492,58 @@ fun SignaturesSheet(dir: File, onPick: (String) -> Unit, onNew: () -> Unit, onPh
                     }
                 }
             }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- page actions
+
+/** Everything you can do to one page, right where you are. Changes apply at once and can be undone. */
+@Composable
+fun PageActionsSheet(
+    view: PdfView,
+    page: Int,
+    version: Int,
+    night: Boolean,
+    onRotate: () -> Unit,
+    onDuplicate: () -> Unit,
+    onBlank: () -> Unit,
+    onExtract: () -> Unit,
+    onShareImage: () -> Unit,
+    onSaveImage: (() -> Unit)?,
+    onDelete: () -> Unit,
+    onClose: () -> Unit,
+) {
+    SheetSurface("Page", onClose) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            val ratio = view.sizes.getOrNull(page)?.ratio ?: 0.707f
+            Thumb(view, page, version, night, Modifier.height(72.dp).aspectRatio(ratio))
+            Row(verticalAlignment = Alignment.Bottom) {
+                DotsText(pad2(page + 1), size = 30)
+                Spacer(Modifier.width(4.dp))
+                DotsText("/${pad2(view.pageCount)}", size = 16, color = Dot.Muted)
+            }
+        }
+        Hairline()
+        Column(
+            Modifier
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 10.dp),
+        ) {
+            SheetRow(DotIcons.Rotate, "Rotate", hint = "Turn it a quarter to the right", onClick = onRotate)
+            SheetRow(DotIcons.Copy, "Duplicate", hint = "Put a copy right after it", onClick = onDuplicate)
+            SheetRow(DotIcons.Blank, "Insert blank page", hint = "Same size, right after this one", onClick = onBlank)
+            SheetRow(DotIcons.Extract, "Extract", hint = "Save this page as its own PDF", onClick = onExtract)
+            SheetRow(DotIcons.Share, "Share as image", hint = "Send just this page, as a picture", onClick = onShareImage)
+            if (onSaveImage != null) SheetRow(DotIcons.Photo, "Save to Photos", hint = "Into Pictures › Dot PDF", onClick = onSaveImage)
+            Hairline(Modifier.padding(vertical = 4.dp))
+            SheetRow(DotIcons.Trash, "Delete page", hint = "You can undo straight after", enabled = view.pageCount > 1, onClick = onDelete)
         }
     }
 }

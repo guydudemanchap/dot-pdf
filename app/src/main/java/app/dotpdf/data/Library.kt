@@ -1,6 +1,7 @@
 package app.dotpdf.data
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import app.dotpdf.pdf.PdfView
 import app.dotpdf.util.copyUriTo
@@ -29,6 +30,8 @@ data class DocEntry(
     val hasOriginal: Boolean = false,
     val locked: Boolean = false,
     val thumbVersion: Long = 0,
+    /** The file on the phone this copy came from, when Dot PDF may write back to it. */
+    val sourceUri: String? = null,
 )
 
 /**
@@ -51,19 +54,52 @@ class Library(private val context: Context) {
     fun get(id: String): DocEntry? = _docs.value.firstOrNull { it.id == id }
     fun tempFile(prefix: String = "tmp"): File = File(workDir, "$prefix-${System.nanoTime()}.pdf")
 
-    /** Copies a PDF from another app. Reopens the existing copy if the same file was opened before. */
-    suspend fun importUri(uri: Uri): DocEntry = withContext(Dispatchers.IO) {
+    /**
+     * Copies a PDF from another app. Reopens the existing copy if the same file was opened before.
+     * With [link], Dot PDF asks to keep write access so Save also updates the file on the phone.
+     */
+    suspend fun importUri(uri: Uri, link: Boolean = false): DocEntry = withContext(Dispatchers.IO) {
         val name = ensurePdf(displayName(context, uri) ?: "Document.pdf")
         val temp = tempFile("import")
         val size = copyUriTo(context, uri, temp)
+        val linked = if (link) keepWriteAccess(uri) else null
         val existing = _docs.value.firstOrNull { it.name == name && it.size == size && file(it.id).exists() }
         if (existing != null) {
             temp.delete()
             touch(existing.id)
+            if (linked != null) update(existing.id) { it.copy(sourceUri = linked) }
             return@withContext get(existing.id) ?: existing
         }
-        addFileBlocking(temp, name, move = true)
+        val entry = addFileBlocking(temp, name, move = true)
+        if (linked != null) update(entry.id) { it.copy(sourceUri = linked) }
+        get(entry.id) ?: entry
     }
+
+    private fun keepWriteAccess(uri: Uri): String? = try {
+        context.contentResolver.takePersistableUriPermission(
+            uri,
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+        )
+        uri.toString()
+    } catch (_: Exception) {
+        null
+    }
+
+    /** Writes the edited copy over the file it came from. Returns true if that worked. */
+    private fun writeBack(id: String): Boolean {
+        val src = get(id)?.sourceUri ?: return false
+        return try {
+            val out = context.contentResolver.openOutputStream(Uri.parse(src), "wt") ?: throw java.io.IOException("No stream")
+            out.use { o -> file(id).inputStream().use { it.copyTo(o) } }
+            true
+        } catch (_: Exception) {
+            // The file moved, was deleted, or the app holding it no longer lets us write. Stop trying.
+            update(id) { it.copy(sourceUri = null) }
+            false
+        }
+    }
+
+    fun unlink(id: String) = update(id) { it.copy(sourceUri = null) }
 
     /** Adds a file produced by a tool (scan, merge, extract). */
     suspend fun addFile(src: File, name: String, move: Boolean = true): DocEntry = withContext(Dispatchers.IO) {
@@ -89,22 +125,27 @@ class Library(private val context: Context) {
         return entry
     }
 
-    /** Replaces a document's file with an edited version, keeping the first original for Restore. */
-    suspend fun replaceContent(id: String, newFile: File) = withContext(Dispatchers.IO) {
+    /**
+     * Replaces a document's file with an edited version, keeping the first original for Restore.
+     * Returns true when the file on the phone was updated too.
+     */
+    suspend fun replaceContent(id: String, newFile: File): Boolean = withContext(Dispatchers.IO) {
         val target = file(id)
         val original = originalFile(id)
         if (!original.exists() && target.exists()) target.copyTo(original, overwrite = false)
         if (!newFile.renameTo(target)) { newFile.copyTo(target, overwrite = true); newFile.delete() }
         refresh(id, hasOriginal = original.exists())
+        writeBack(id)
     }
 
     /** Puts the first saved original back. */
-    suspend fun restoreOriginal(id: String) = withContext(Dispatchers.IO) {
+    suspend fun restoreOriginal(id: String): Boolean = withContext(Dispatchers.IO) {
         val original = originalFile(id)
-        if (!original.exists()) return@withContext
+        if (!original.exists()) return@withContext false
         original.copyTo(file(id), overwrite = true)
         original.delete()
         refresh(id, hasOriginal = false)
+        writeBack(id)
     }
 
     /** Swaps in an unlocked copy after the user enters the password. Not an edit, so no Restore point. */
@@ -142,6 +183,14 @@ class Library(private val context: Context) {
         update(id) { e -> e.copy(marks = e.marks.map { if (it.page == page) it.copy(note = note) else it }) }
 
     fun remove(id: String) {
+        get(id)?.sourceUri?.let { u ->
+            try {
+                context.contentResolver.releasePersistableUriPermission(
+                    Uri.parse(u),
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            } catch (_: Exception) { }
+        }
         file(id).delete(); originalFile(id).delete(); thumbFile(id).delete()
         _docs.value = _docs.value.filterNot { it.id == id }
         save()
@@ -164,6 +213,7 @@ class Library(private val context: Context) {
                     .put("id", e.id).put("name", e.name).put("size", e.size).put("pages", e.pages)
                     .put("addedAt", e.addedAt).put("openedAt", e.openedAt).put("lastPage", e.lastPage)
                     .put("hasOriginal", e.hasOriginal).put("locked", e.locked).put("thumbVersion", e.thumbVersion)
+                    .put("sourceUri", e.sourceUri ?: "")
                     .put("marks", marks),
             )
         }
@@ -190,6 +240,7 @@ class Library(private val context: Context) {
                     addedAt = o.optLong("addedAt"), openedAt = o.optLong("openedAt"), lastPage = o.optInt("lastPage"),
                     marks = marks, hasOriginal = o.optBoolean("hasOriginal"), locked = o.optBoolean("locked"),
                     thumbVersion = o.optLong("thumbVersion"),
+                    sourceUri = o.optString("sourceUri", "").ifEmpty { null },
                 )
             }
         } catch (_: Exception) {

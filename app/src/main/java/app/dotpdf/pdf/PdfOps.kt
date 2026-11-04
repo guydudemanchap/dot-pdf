@@ -11,6 +11,7 @@ import app.dotpdf.edit.Edit
 import app.dotpdf.edit.InkEdit
 import app.dotpdf.edit.StampEdit
 import app.dotpdf.edit.TextEdit
+import com.tom_roush.pdfbox.cos.COSDictionary
 import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.multipdf.PDFMergerUtility
@@ -48,7 +49,14 @@ import com.tom_roush.pdfbox.pdmodel.graphics.blend.BlendMode as PdfBlendMode
 data class NormRect(val l: Float, val t: Float, val r: Float, val b: Float)
 data class SearchHit(val page: Int, val rects: List<NormRect>, val snippet: String, val count: Int)
 data class OutlineItem(val title: String, val depth: Int, val page: Int?)
-data class PageSpec(val src: Int, val rotate: Int = 0)
+/**
+ * One page of a rebuilt PDF: which original page it comes from and how much extra to turn it.
+ * A [blank] page takes its size from [src]. [id] tells copies of the same page apart.
+ */
+data class PageSpec(val src: Int, val rotate: Int = 0, val blank: Boolean = false, val id: Long = src.toLong())
+
+private val specIds = java.util.concurrent.atomic.AtomicLong(1L shl 40)
+fun newSpecId(): Long = specIds.incrementAndGet()
 
 enum class FieldKind { TEXT, CHECK, RADIO, CHOICE }
 data class FormField(
@@ -371,14 +379,30 @@ object PdfOps {
     /** Writes the pages in a new order with extra rotation. Also used to extract a selection. */
     fun rebuild(src: File, specs: List<PageSpec>, dst: File) {
         PDDocument.load(src).use { doc ->
-            val pages = specs.map { spec ->
-                val p = doc.getPage(spec.src)
-                // Copy inherited attributes onto the page before it is moved.
+            val originals = (0 until doc.numberOfPages).map { doc.getPage(it) }
+            val baseRot = originals.map { normRot(it.rotation) }
+            // Copy inherited attributes onto each page before pages are moved or copied.
+            for (p in originals) {
                 p.mediaBox = p.mediaBox
                 p.cropBox = p.cropBox
                 p.resources = p.resources
-                p.rotation = normRot(p.rotation + spec.rotate)
-                p
+            }
+            val used = BooleanArray(originals.size)
+            val pages = specs.map { spec ->
+                val base = originals[spec.src]
+                val page = when {
+                    spec.blank -> PDPage(PDRectangle(base.cropBox.width, base.cropBox.height))
+                    used[spec.src] -> PDPage(COSDictionary(base.cosObject)).also { copy ->
+                        // A copy shares the drawing but not the clickable bits, which belong to one page.
+                        copy.cosObject.removeItem(COSName.ANNOTS)
+                    }
+                    else -> {
+                        used[spec.src] = true
+                        base
+                    }
+                }
+                page.rotation = normRot(baseRot[spec.src] + spec.rotate)
+                page
             }
             while (doc.numberOfPages > 0) doc.removePage(0)
             pages.forEach { doc.addPage(it) }

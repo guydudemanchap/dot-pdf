@@ -74,6 +74,7 @@ import app.dotpdf.ui.Toaster
 import app.dotpdf.ui.findActivity
 import app.dotpdf.util.AppIcon
 import app.dotpdf.util.AppIcons
+import app.dotpdf.util.Haptics
 import app.dotpdf.util.agoText
 import app.dotpdf.util.copyUriTo
 import app.dotpdf.util.shareFile
@@ -109,7 +110,7 @@ fun HomeScreen(onOpen: (String) -> Unit, onMerge: (List<Uri>) -> Unit, setBusy: 
     val openLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             setBusy("Opening")
-            try { onOpen(lib.importUri(uri).id) } catch (_: Exception) { Toaster.show("That file couldn’t be opened.") }
+            try { onOpen(lib.importUri(uri, link = true).id) } catch (_: Exception) { Toaster.show("That file couldn’t be opened.") }
             setBusy(null)
         }
     }
@@ -234,6 +235,12 @@ fun HomeScreen(onOpen: (String) -> Unit, onMerge: (List<Uri>) -> Unit, setBusy: 
                     Column(Modifier.padding(horizontal = 18.dp).padding(bottom = 12.dp)) {
                         SheetRow(DotIcons.Rename, "Rename") { renameFor = doc; menuFor = null }
                         SheetRow(DotIcons.Share, "Share") { menuFor = null; shareFile(context, lib.file(doc.id), doc.name) }
+                        if (doc.sourceUri != null) {
+                            SheetRow(DotIcons.Close, "Stop updating the original", hint = "Saves stay in Dot PDF until you use Save to Files") {
+                                lib.unlink(doc.id); menuFor = null
+                                Toaster.show("Edits now stay in Dot PDF.")
+                            }
+                        }
                         SheetRow(DotIcons.Export, "Save to Files", hint = "Put a copy anywhere on your phone") {
                             menuFor = null; exportFor = doc; exportLauncher.launch(doc.name)
                         }
@@ -248,6 +255,19 @@ fun HomeScreen(onOpen: (String) -> Unit, onMerge: (List<Uri>) -> Unit, setBusy: 
         SheetOverlay(visible = settingsOpen, onDismiss = { settingsOpen = false }) {
             SheetSurface(title = "Settings", onClose = { settingsOpen = false }) {
                 Column(Modifier.padding(horizontal = 18.dp).padding(top = 4.dp, bottom = 18.dp)) {
+                    var haptics by remember { mutableStateOf(DotApplication.prefs.getBoolean("haptics", true)) }
+                    val hostView = androidx.compose.ui.platform.LocalView.current
+                    SheetRow(DotIcons.Screen, "Vibration feedback", hint = "Ticks as pages pass, on handles, drags and Save", trailing = {
+                        DotSwitch(haptics) {
+                            haptics = it
+                            DotApplication.prefs.edit().putBoolean("haptics", it).apply()
+                        }
+                    }) {
+                        haptics = !haptics
+                        DotApplication.prefs.edit().putBoolean("haptics", haptics).apply()
+                        Haptics.toggle(hostView, haptics)
+                    }
+                    Hairline(Modifier.padding(vertical = 6.dp))
                     Label("App icon")
                     Spacer(Modifier.height(10.dp))
                     AppIcons.all.chunked(3).forEach { row ->
@@ -384,6 +404,7 @@ private fun DocRow(doc: DocEntry, onClick: () -> Unit, onMore: () -> Unit) {
                     sizeText(doc.size).ifEmpty { null },
                     agoText(doc.openedAt).ifEmpty { null },
                     if (doc.marks.isNotEmpty()) "${doc.marks.size} marks" else null,
+                    if (doc.sourceUri != null) "Linked" else null,
                 )
                 Label(bits.joinToString(" · "))
                 if (doc.pages > 1) {
