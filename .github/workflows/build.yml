@@ -24,22 +24,27 @@ jobs:
       - name: Build release APK
         run: ./gradlew --no-daemon --stacktrace assembleRelease
 
-      - name: Name the APK
-        run: cp app/build/outputs/apk/release/app-release.apk "DotPDF-${{ github.run_number }}.apk"
+      - name: Name the APKs
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk "DotPDF-${{ github.run_number }}.apk"
+          cp tools/build/outputs/apk/release/tools-release.apk "DotTools-${{ github.run_number }}.apk"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: DotPDF-${{ github.run_number }}
-          path: DotPDF-*.apk
+          name: Dot-apps-${{ github.run_number }}
+          path: Dot*-*.apk
 
       - name: Publish to Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: Dot PDF build ${{ github.run_number }}
+          name: Dot apps build ${{ github.run_number }}
           body: |
-            Open this page on your phone, tap the APK below, then tap Install.
+            Two apps: DotPDF (the PDF reader) and DotTools (instruments and the edge panel).
+            Open this page on your phone, tap the APK you want, then tap Install.
             If Android asks, allow your browser to install unknown apps.
             Newer builds install over older ones and keep your files.
-          files: DotPDF-${{ github.run_number }}.apk
+          files: |
+            DotPDF-${{ github.run_number }}.apk
+            DotTools-${{ github.run_number }}.apk
           make_latest: true

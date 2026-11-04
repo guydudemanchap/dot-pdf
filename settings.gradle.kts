@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "DotPDF"
 include(":app")
+include(":tools")

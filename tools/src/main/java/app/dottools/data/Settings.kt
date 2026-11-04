@@ -1,0 +1,241 @@
+package app.dottools.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+import android.provider.Settings as AndroidSettings
+
+enum class ToolId(val title: String) {
+    COMPASS("Compass"),
+    LEVEL("Level"),
+    TORCH("Torch"),
+    GPS("GPS"),
+    SOUND("Sound"),
+    LIGHT("Light"),
+    RULER("Ruler"),
+    COUNTER("Counter"),
+    ;
+
+    companion object {
+        val defaultPanel = listOf(COMPASS, LEVEL, TORCH, GPS, LIGHT, COUNTER)
+    }
+}
+
+enum class Accent(val argb: Long, val label: String) {
+    ORANGE(0xFFD9652B, "Orange"),
+    RED(0xFFE5484D, "Red"),
+    MINT(0xFF4FD1A1, "Mint"),
+    ICE(0xFF7CC4FF, "Ice"),
+    LEMON(0xFFE8D84A, "Lemon"),
+    WHITE(0xFFECE8E3, "White"),
+}
+
+enum class Numerals { DOTS, PLAIN }
+enum class Rings { DOTS, LINES }
+enum class Ground { BLACK, CHARCOAL }
+enum class Feel { OFF, SOFT, FULL }
+
+/** How every tool looks and feels. One place, applied everywhere, including the edge panel. */
+data class ToolStyle(
+    val accent: Accent = Accent.ORANGE,
+    val numerals: Numerals = Numerals.DOTS,
+    val rings: Rings = Rings.DOTS,
+    val ground: Ground = Ground.BLACK,
+    val fullLabels: Boolean = true,
+    val feel: Feel = Feel.FULL,
+)
+
+enum class Side { LEFT, RIGHT }
+enum class Thickness(val dp: Int) { THIN(3), REGULAR(5), BOLD(7) }
+
+data class PanelConfig(
+    val enabled: Boolean = false,
+    val side: Side = Side.RIGHT,
+    /** Centre of the handle, as a fraction of the screen height. */
+    val handleY: Float = 0.42f,
+    /** Android lets an app keep up to 200dp of each edge away from the Back gesture. */
+    val handleLength: Int = 120,
+    val thickness: Thickness = Thickness.REGULAR,
+    /** How visible the handle is when you're not touching it. */
+    val idleAlpha: Float = 0.35f,
+    val width: Int = 300,
+    val height: Int = 400,
+    val tools: List<ToolId> = ToolId.defaultPanel,
+    val lastTool: ToolId = ToolId.COMPASS,
+    val hideInLandscape: Boolean = true,
+    val touchTick: Boolean = true,
+    val holdForTorch: Boolean = true,
+)
+
+data class Place(val name: String, val lat: Double, val lon: Double, val time: Long)
+
+inline fun <reified E : Enum<E>> enumOr(name: String?, fallback: E): E =
+    enumValues<E>().firstOrNull { it.name == name } ?: fallback
+
+/** Everything the app remembers. Shared live between the app screens and the edge panel. */
+object Settings {
+    private var prefs: SharedPreferences? = null
+
+    val style = MutableStateFlow(ToolStyle())
+    val panel = MutableStateFlow(PanelConfig())
+    val counter = MutableStateFlow(0)
+    val counterStep = MutableStateFlow(1)
+    val places = MutableStateFlow<List<Place>>(emptyList())
+    val compassTarget = MutableStateFlow(-1)
+    val trueNorth = MutableStateFlow(false)
+    val rulerInches = MutableStateFlow(false)
+    val rulerScale = MutableStateFlow(1f)
+    val soundOffset = MutableStateFlow(0f)
+
+    fun init(context: Context) {
+        val p = context.getSharedPreferences("dottools", Context.MODE_PRIVATE)
+        prefs = p
+        style.value = ToolStyle(
+            accent = enumOr(p.getString("accent", null), Accent.ORANGE),
+            numerals = enumOr(p.getString("numerals", null), Numerals.DOTS),
+            rings = enumOr(p.getString("rings", null), Rings.DOTS),
+            ground = enumOr(p.getString("ground", null), Ground.BLACK),
+            fullLabels = p.getBoolean("fullLabels", true),
+            feel = enumOr(p.getString("feel", null), Feel.FULL),
+        )
+        val d = PanelConfig()
+        val tools = p.getString("p.tools", null)
+            ?.split(',')
+            ?.mapNotNull { s -> ToolId.entries.firstOrNull { it.name == s } }
+            ?.takeIf { it.isNotEmpty() }
+            ?: d.tools
+        panel.value = PanelConfig(
+            enabled = p.getBoolean("p.enabled", d.enabled),
+            side = enumOr(p.getString("p.side", null), d.side),
+            handleY = p.getFloat("p.handleY", d.handleY),
+            handleLength = p.getInt("p.handleLength", d.handleLength),
+            thickness = enumOr(p.getString("p.thickness", null), d.thickness),
+            idleAlpha = p.getFloat("p.idleAlpha", d.idleAlpha),
+            width = p.getInt("p.width", d.width),
+            height = p.getInt("p.height", d.height),
+            tools = tools,
+            lastTool = enumOr(p.getString("p.lastTool", null), d.lastTool),
+            hideInLandscape = p.getBoolean("p.hideLandscape", d.hideInLandscape),
+            touchTick = p.getBoolean("p.touchTick", d.touchTick),
+            holdForTorch = p.getBoolean("p.holdTorch", d.holdForTorch),
+        )
+        counter.value = p.getInt("counter", 0)
+        counterStep.value = p.getInt("counterStep", 1)
+        compassTarget.value = p.getInt("compassTarget", -1)
+        trueNorth.value = p.getBoolean("trueNorth", false)
+        rulerInches.value = p.getBoolean("rulerInches", false)
+        rulerScale.value = p.getFloat("rulerScale", 1f)
+        soundOffset.value = p.getFloat("soundOffset", 0f)
+        places.value = try {
+            val arr = JSONArray(p.getString("places", "[]"))
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                Place(o.getString("name"), o.getDouble("lat"), o.getDouble("lon"), o.optLong("time"))
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun edit(block: SharedPreferences.Editor.() -> Unit) {
+        prefs?.edit()?.apply { block(); apply() }
+    }
+
+    fun updateStyle(f: (ToolStyle) -> ToolStyle) {
+        val s = f(style.value)
+        style.value = s
+        edit {
+            putString("accent", s.accent.name)
+            putString("numerals", s.numerals.name)
+            putString("rings", s.rings.name)
+            putString("ground", s.ground.name)
+            putBoolean("fullLabels", s.fullLabels)
+            putString("feel", s.feel.name)
+        }
+    }
+
+    fun updatePanel(f: (PanelConfig) -> PanelConfig) {
+        val c = f(panel.value)
+        panel.value = c
+        edit {
+            putBoolean("p.enabled", c.enabled)
+            putString("p.side", c.side.name)
+            putFloat("p.handleY", c.handleY)
+            putInt("p.handleLength", c.handleLength)
+            putString("p.thickness", c.thickness.name)
+            putFloat("p.idleAlpha", c.idleAlpha)
+            putInt("p.width", c.width)
+            putInt("p.height", c.height)
+            putString("p.tools", c.tools.joinToString(",") { it.name })
+            putString("p.lastTool", c.lastTool.name)
+            putBoolean("p.hideLandscape", c.hideInLandscape)
+            putBoolean("p.touchTick", c.touchTick)
+            putBoolean("p.holdTorch", c.holdForTorch)
+        }
+    }
+
+    fun setCounter(v: Int) {
+        counter.value = v
+        edit { putInt("counter", v) }
+    }
+
+    fun setCounterStep(v: Int) {
+        counterStep.value = v
+        edit { putInt("counterStep", v) }
+    }
+
+    fun setCompassTarget(i: Int) {
+        compassTarget.value = i
+        edit { putInt("compassTarget", i) }
+    }
+
+    fun setTrueNorth(v: Boolean) {
+        trueNorth.value = v
+        edit { putBoolean("trueNorth", v) }
+    }
+
+    fun setRulerInches(v: Boolean) {
+        rulerInches.value = v
+        edit { putBoolean("rulerInches", v) }
+    }
+
+    fun setRulerScale(v: Float) {
+        rulerScale.value = v
+        edit { putFloat("rulerScale", v) }
+    }
+
+    fun setSoundOffset(v: Float) {
+        soundOffset.value = v
+        edit { putFloat("soundOffset", v) }
+    }
+
+    fun addPlace(p: Place) {
+        places.value = places.value + p
+        savePlaces()
+    }
+
+    fun removePlace(index: Int) {
+        val list = places.value.toMutableList()
+        if (index !in list.indices) return
+        list.removeAt(index)
+        places.value = list
+        val t = compassTarget.value
+        when {
+            t == index -> setCompassTarget(-1)
+            t > index -> setCompassTarget(t - 1)
+        }
+        savePlaces()
+    }
+
+    private fun savePlaces() {
+        val arr = JSONArray()
+        places.value.forEach {
+            arr.put(JSONObject().put("name", it.name).put("lat", it.lat).put("lon", it.lon).put("time", it.time))
+        }
+        edit { putString("places", arr.toString()) }
+    }
+
+    fun canDrawOverlays(context: Context): Boolean = AndroidSettings.canDrawOverlays(context)
+}

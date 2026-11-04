@@ -1,0 +1,268 @@
+package app.dottools.ui
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
+
+val Corner = RoundedCornerShape(12.dp)
+val SmallCorner = RoundedCornerShape(8.dp)
+
+@Composable
+fun Hairline(modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().height(1.dp).background(LocalPalette.current.line))
+}
+
+@Composable
+fun IconTap(icon: ImageVector, description: String, modifier: Modifier = Modifier, tint: Color = LocalPalette.current.fg, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    val view = LocalView.current
+    Box(
+        modifier
+            .size(44.dp)
+            .clip(SmallCorner)
+            .background(p.surface)
+            .border(1.dp, p.line, SmallCorner)
+            .clickable {
+                Haptics.play(view, Touch.CLICK)
+                onClick()
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, description, tint = tint, modifier = Modifier.size(20.dp))
+    }
+}
+
+@Composable
+fun DotButton(
+    text: String,
+    modifier: Modifier = Modifier,
+    primary: Boolean = false,
+    enabled: Boolean = true,
+    icon: ImageVector? = null,
+    touch: Touch = Touch.CLICK,
+    onClick: () -> Unit,
+) {
+    val p = LocalPalette.current
+    val view = LocalView.current
+    val fg = if (primary) p.onAccent else p.fg
+    Row(
+        modifier
+            .alpha(if (enabled) 1f else 0.4f)
+            .heightIn(min = 48.dp)
+            .clip(SmallCorner)
+            .background(if (primary) p.accent else p.raise)
+            .border(1.dp, if (primary) p.accent else p.line, SmallCorner)
+            .clickable(enabled = enabled) {
+                Haptics.play(view, touch)
+                onClick()
+            }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        if (icon != null) {
+            Icon(icon, null, tint = fg, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(8.dp))
+        }
+        Label(text, color = fg)
+    }
+}
+
+/** Inline choice, never a dialog. Each change clicks like a detent. */
+@Composable
+fun <T> Segmented(options: List<Pair<T, String>>, selected: T, modifier: Modifier = Modifier, onSelect: (T) -> Unit) {
+    val p = LocalPalette.current
+    val view = LocalView.current
+    Row(
+        modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(p.surface)
+            .border(1.dp, p.line, RoundedCornerShape(10.dp))
+            .padding(3.dp),
+    ) {
+        options.forEach { (value, label) ->
+            val on = value == selected
+            val bg by animateColorAsState(if (on) p.accent else Color.Transparent, label = "seg")
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(40.dp)
+                    .clip(SmallCorner)
+                    .background(bg)
+                    .clickable {
+                        if (!on) {
+                            Haptics.play(view, Touch.DETENT)
+                            onSelect(value)
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Label(label, color = if (on) p.onAccent else p.muted)
+            }
+        }
+    }
+}
+
+@Composable
+fun DotSwitch(checked: Boolean, description: String, onChange: (Boolean) -> Unit) {
+    val p = LocalPalette.current
+    val view = LocalView.current
+    val x by animateDpAsState(if (checked) 20.dp else 0.dp, spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMedium), label = "sw")
+    val track by animateColorAsState(if (checked) p.accent else p.raise, label = "track")
+    Box(
+        Modifier
+            .size(48.dp, 28.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(track)
+            .border(1.dp, if (checked) p.accent else p.line, RoundedCornerShape(14.dp))
+            .toggleable(value = checked, role = Role.Switch) {
+                Haptics.play(view, Touch.CLICK)
+                onChange(it)
+            }
+            .semantics { contentDescription = description }
+            .padding(4.dp),
+    ) {
+        Box(Modifier.offset(x = x).size(20.dp).clip(CircleShape).background(if (checked) p.onAccent else p.muted))
+    }
+}
+
+/**
+ * A slider made of dots. Every dot you pass is a detent you can feel.
+ * [value] runs 0..1 and snaps to [steps] positions.
+ */
+@Composable
+fun DotSlider(value: Float, onChange: (Float) -> Unit, modifier: Modifier = Modifier, steps: Int = 20, description: String = "") {
+    val p = LocalPalette.current
+    val view = LocalView.current
+    val latest by rememberUpdatedState(onChange)
+    val current = (value.coerceIn(0f, 1f) * steps).roundToInt()
+    var lastStep by remember { mutableIntStateOf(current) }
+    Canvas(
+        modifier
+            .fillMaxWidth()
+            .height(36.dp)
+            .semantics { contentDescription = description }
+            .pointerInput(steps) {
+                fun set(x: Float) {
+                    val r = 6.dp.toPx()
+                    val f = ((x - r) / (size.width - 2 * r).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    val step = (f * steps).roundToInt()
+                    if (step != lastStep) {
+                        lastStep = step
+                        Haptics.play(view, Touch.DETENT)
+                    }
+                    latest(step / steps.toFloat())
+                }
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    set(down.position.x)
+                    down.consume()
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        val c = ev.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!c.pressed) break
+                        set(c.position.x)
+                        c.consume()
+                    }
+                }
+            },
+    ) {
+        val r = 6.dp.toPx()
+        val w = size.width - 2 * r
+        val cy = size.height / 2f
+        for (i in 0..steps) {
+            val x = r + w * i / steps
+            val on = i <= current
+            val radius = when {
+                i == current -> 5.5.dp.toPx()
+                on -> 2.6.dp.toPx()
+                else -> 2.dp.toPx()
+            }
+            drawCircle(if (i == current) p.accent else if (on) p.fg else p.dim, radius, Offset(x, cy))
+        }
+    }
+}
+
+@Composable
+fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val p = LocalPalette.current
+    Column(
+        modifier
+            .fillMaxWidth()
+            .clip(Corner)
+            .background(p.surface)
+            .border(1.dp, p.line, Corner)
+            .padding(16.dp),
+        content = content,
+    )
+}
+
+@Composable
+fun SettingRow(title: String, hint: String? = null, trailing: @Composable BoxScope.() -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Title(title)
+            if (hint != null) Body(hint, color = LocalPalette.current.muted, size = 13.sp)
+        }
+        Spacer(Modifier.width(12.dp))
+        Box(content = trailing)
+    }
+}
+
+@Composable
+fun ScreenHeader(title: String, onBack: () -> Unit, trailing: (@Composable () -> Unit)? = null) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconTap(Icons.Back, "Back", onClick = onBack)
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { Label(title, color = LocalPalette.current.fg, size = 12.sp) }
+        if (trailing != null) trailing() else Spacer(Modifier.size(44.dp))
+    }
+}

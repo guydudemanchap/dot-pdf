@@ -25,6 +25,36 @@ Every push to `main` builds a new APK automatically (see **Actions**). Newer bui
 - **Touch:** light ticks as pages pass, detents on the scrubber and when dragging pages, handle ticks while selecting, and a small dot-dot-click on Save. Off switch in Settings.
 - **App icon:** six icons to choose from in Settings (the sliders at the top of the library), switched without reinstalling.
 
+# Dot Tools
+
+The second app in this repository (`tools/`). Instruments in the same black and orange dot-matrix style, plus an edge panel that slides in over any app.
+
+Install it the same way: tap the newest `DotTools-<number>.apk` on the Releases page.
+
+## Tools
+
+- **Compass:** magnetic or true north, lock a bearing, point to a saved spot. Ticks every 15°, a firmer click at N, E, S and W.
+- **Level:** flat (bubble) and edge modes, hold, set your own zero. Clicks when it is level.
+- **Ruler:** real millimetres or inches on the screen, drag to measure, calibrate against a bank card.
+- **GPS:** coordinates, accuracy, altitude, speed, a dot sky plot of satellites. Copy, share, save spots.
+- **Sound:** decibels with a dot history, peak and average, ±1 dB calibration.
+- **Light:** lux with advice for reading, work and photos.
+- **Torch:** brightness levels where the phone supports them, and SOS.
+- **Counter:** tap to count, hold to reset (no "are you sure?").
+
+## Edge panel
+
+- A short column of dots on the edge. It rests translucent and wakes when you touch it.
+- Pull it and the panel follows your finger, then springs open or shut. Tap opens it too; tap outside, swipe it back, or use Back to close.
+- One tool at a time. The button at the top picks which: tap it for the list, or swipe along it to step through tools.
+- Hold the handle to toggle the torch without opening anything.
+- Everything is set in the app and changes the live handle as you go: side, position, length, thickness, resting visibility, panel width and height, which tools and in what order.
+- The handle stays inside Android's 200 dp gesture allowance, so Back still works on the rest of that edge.
+
+## Style
+
+Every tool follows one style, set in Style: accent colour, dot-matrix or plain numbers, dotted or lined dials, black or charcoal ground, full or minimal dial labels, and touch feedback off, soft or full.
+
 ## Built with
 
 Kotlin and Jetpack Compose, Android's PdfRenderer for drawing pages, [PdfBox-Android](https://github.com/TomRoush/PdfBox-Android) for editing, and the ML Kit document scanner. Fonts: Doto and Geist (SIL Open Font License, see `licenses/`).
