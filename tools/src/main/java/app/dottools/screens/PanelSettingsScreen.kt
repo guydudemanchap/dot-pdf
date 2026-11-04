@@ -138,7 +138,7 @@ fun PanelSettingsScreen(onBack: () -> Unit, requestPermissions: (Array<String>) 
             }
 
             Label("TOOLS IN THE PANEL", Modifier.padding(top = 8.dp))
-            Body("The panel shows one tool at a time. Pick another from the button at its top. Tap a dot to add or remove a tool; arrows set the order.", color = p.muted, size = 13.sp)
+            Body("The panel shows one tool at a time. Pick another from the button at its top. Tap a dot to add or remove a tool, arrows set the order, and Full gives a tool the whole height of the screen.", color = p.muted, size = 13.sp)
             Card {
                 val included = cfg.tools
                 val all = included + ToolId.entries.filter { it !in included }
@@ -173,6 +173,9 @@ fun PanelSettingsScreen(onBack: () -> Unit, requestPermissions: (Array<String>) 
                         Spacer(Modifier.width(12.dp))
                         Title(id.title, Modifier.weight(1f), color = if (on) p.fg else p.muted)
                         if (on) {
+                            FullChip(id in cfg.tall, id.title) {
+                                update { c -> c.copy(tall = if (id in c.tall) c.tall - id else c.tall + id) }
+                            }
                             Arrow(Icons.Up, "Move ${id.title} up", enabled = index > 0) {
                                 update { c -> c.copy(tools = c.tools.toMutableList().apply { add(index - 1, removeAt(index)) }) }
                             }
@@ -229,6 +232,29 @@ private fun Control(title: String, value: String? = null, content: @Composable (
             if (value != null) Label(value)
         }
         content()
+    }
+}
+
+/** Full height for this tool in the panel. Also switchable from the panel's own tool list. */
+@Composable
+private fun FullChip(on: Boolean, title: String, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    val view = LocalView.current
+    Box(
+        Modifier
+            .padding(horizontal = 2.dp)
+            .height(30.dp)
+            .clip(app.dottools.ui.SmallCorner)
+            .background(if (on) p.accent else p.bg)
+            .border(1.dp, if (on) p.accent else p.line, app.dottools.ui.SmallCorner)
+            .clickable {
+                Haptics.play(view, Touch.DETENT)
+                onClick()
+            }
+            .padding(horizontal = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Label("Full", color = if (on) p.onAccent else p.muted, size = 9.sp)
     }
 }
 

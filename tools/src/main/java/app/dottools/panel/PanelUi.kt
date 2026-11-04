@@ -12,6 +12,12 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -111,6 +117,7 @@ interface PanelActions {
     fun close()
     fun pick(tool: ToolId)
     fun toggleSwitcher()
+    fun toggleTall()
     fun openTool(tool: ToolId)
     fun openSettings()
     fun leave()
@@ -243,7 +250,11 @@ fun HandleUi(state: PanelState, actions: PanelActions) {
     }
 }
 
-/** The panel window: a dimmed backdrop and one card that slides out of the edge. */
+/**
+ * The panel window: a dimmed backdrop and one card that slides out of the edge.
+ * A tool set to full height (the scale, by default) gets the whole height of the screen instead:
+ * the card hugs the edge, the top bar folds away, and a small switcher floats in the corner.
+ */
 @Composable
 fun PanelUi(state: PanelState, actions: PanelActions) {
     DotToolsTheme {
@@ -252,6 +263,7 @@ fun PanelUi(state: PanelState, actions: PanelActions) {
         val density = LocalDensity.current
         val right = cfg.side == Side.RIGHT
         val safe = WindowInsets.safeDrawing.asPaddingValues()
+        val tall = state.tool in cfg.tall
         var card by remember { mutableStateOf(Rect.Zero) }
         BoxWithConstraints(
             Modifier
@@ -281,7 +293,7 @@ fun PanelUi(state: PanelState, actions: PanelActions) {
                                 val dx = c.position.x - down.position.x
                                 val dy = c.position.y - down.position.y
                                 when {
-                                    // A tool (a slider, the ruler) took this touch. Leave it alone.
+                                    // A tool (a slider, the scale) took this touch. Leave it alone.
                                     c.isConsumed -> gaveUp = true
                                     abs(dx) > slop && abs(dx) > abs(dy) * 1.2f -> {
                                         dragging = true
@@ -299,12 +311,28 @@ fun PanelUi(state: PanelState, actions: PanelActions) {
                     }
                 },
         ) {
-            val topGap = maxOf(safe.calculateTopPadding(), 28.dp) + 8.dp
-            val bottomGap = maxOf(safe.calculateBottomPadding(), 20.dp) + 8.dp
+            val safeTop = maxOf(safe.calculateTopPadding(), 28.dp)
+            val safeBottom = maxOf(safe.calculateBottomPadding(), 20.dp)
+            val topGap = safeTop + 8.dp
+            val bottomGap = safeBottom + 8.dp
             val w = minOf(cfg.width.dp, maxWidth - 20.dp).coerceAtLeast(200.dp)
-            val h = minOf(cfg.height.dp, maxHeight - topGap - bottomGap).coerceAtLeast(220.dp)
-            val y = clampDp(maxHeight * cfg.handleY - h / 2, topGap, maxHeight - bottomGap - h)
-            val x = if (right) maxWidth - w - 10.dp else 10.dp
+            val normalH = minOf(cfg.height.dp, maxHeight - topGap - bottomGap).coerceAtLeast(220.dp)
+            val normalY = clampDp(maxHeight * cfg.handleY - normalH / 2, topGap, maxHeight - bottomGap - normalH)
+
+            // Moving between a normal tool and a full-height one is one continuous motion.
+            val grow = spring<Dp>(dampingRatio = 0.86f, stiffness = 420f)
+            val h by animateDpAsState(if (tall) maxHeight else normalH, grow, label = "h")
+            val y by animateDpAsState(if (tall) 0.dp else normalY, grow, label = "y")
+            val margin by animateDpAsState(if (tall) 0.dp else 10.dp, grow, label = "margin")
+            val edgeCorner by animateDpAsState(if (tall) 0.dp else 26.dp, grow, label = "corner")
+            val padTop by animateDpAsState(if (tall) safeTop else 0.dp, grow, label = "padTop")
+            val padBottom by animateDpAsState(if (tall) safeBottom else 0.dp, grow, label = "padBottom")
+            val shape = if (right) {
+                RoundedCornerShape(topStart = 26.dp, bottomStart = 26.dp, topEnd = edgeCorner, bottomEnd = edgeCorner)
+            } else {
+                RoundedCornerShape(topStart = edgeCorner, bottomStart = edgeCorner, topEnd = 26.dp, bottomEnd = 26.dp)
+            }
+            val x = if (right) maxWidth - w - margin else margin
             val shift = with(density) { (w + 14.dp).toPx() } * (if (right) 1f else -1f)
 
             Box(
@@ -328,35 +356,64 @@ fun PanelUi(state: PanelState, actions: PanelActions) {
                         scaleY = s
                         transformOrigin = TransformOrigin(if (right) 1f else 0f, 0.5f)
                     }
-                    .clip(PanelShape)
+                    .clip(shape)
                     .background(p.bg)
-                    .border(1.dp, p.line, PanelShape),
+                    .border(1.dp, p.line, shape)
+                    .padding(top = padTop, bottom = padBottom),
             ) {
-                TopBar(state, cfg.tools, actions)
-                Hairline()
+                AnimatedVisibility(
+                    !tall,
+                    enter = expandVertically(grow.toIntSize()) + fadeIn(tween(200, delayMillis = 60)),
+                    exit = shrinkVertically(grow.toIntSize()) + fadeOut(tween(120)),
+                ) {
+                    Column {
+                        TopBar(state, cfg.tools, actions)
+                        Hairline()
+                    }
+                }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     Crossfade(state.tool, animationSpec = tween(200), label = "tool") { t ->
                         PanelTool(t, right, actions)
                     }
-                    SwitcherOverlay(state, cfg.tools, actions)
+                    FloatingSwitcher(tall, right, state, cfg.tools, actions)
+                    SwitcherOverlay(state, cfg.tools, cfg.tall, actions)
                 }
             }
         }
     }
 }
 
+private fun androidx.compose.animation.core.SpringSpec<Dp>.toIntSize() =
+    spring<androidx.compose.ui.unit.IntSize>(dampingRatio = dampingRatio, stiffness = stiffness)
+
 private fun clampDp(v: Dp, lo: Dp, hi: Dp): Dp = if (hi < lo) lo else v.coerceIn(lo, hi)
 
+/** Swipe along a switcher to step through your tools, one detent per tool. */
+private fun Modifier.stepThrough(state: PanelState, tools: List<ToolId>, actions: PanelActions): Modifier =
+    pointerInput(tools) {
+        var acc = 0f
+        detectHorizontalDragGestures(onDragStart = { acc = 0f }) { change, amount ->
+            change.consume()
+            acc += amount
+            if (abs(acc) >= 40.dp.toPx() && tools.size > 1) {
+                val dir = if (acc < 0f) 1 else -1
+                acc = 0f
+                val i = tools.indexOf(state.tool).coerceAtLeast(0)
+                actions.pick(tools[(i + dir + tools.size) % tools.size])
+            }
+        }
+    }
+
 /**
- * The one button at the top. Tap it to pick a tool; swipe along it to step through them,
- * one detent per tool. The dots show where you are in your list.
+ * The one button at the top. Tap it to pick a tool; swipe along it to step through them.
+ * The dots show where you are in your list.
  */
 @Composable
 private fun TopBar(state: PanelState, tools: List<ToolId>, actions: PanelActions) {
     val p = LocalPalette.current
     val rot by animateFloatAsState(if (state.switcherOpen) 180f else 0f, spring(dampingRatio = 0.7f, stiffness = 600f), label = "chev")
     Row(
-        Modifier.fillMaxWidth().height(62.dp).padding(start = 10.dp, end = 10.dp),
+        Modifier.fillMaxWidth().height(62.dp).padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
@@ -366,22 +423,10 @@ private fun TopBar(state: PanelState, tools: List<ToolId>, actions: PanelActions
                 .clip(Pill)
                 .background(p.raise)
                 .border(1.dp, if (state.switcherOpen) p.accent else p.line, Pill)
-                .pointerInput(tools) {
-                    var acc = 0f
-                    detectHorizontalDragGestures(onDragStart = { acc = 0f }) { change, amount ->
-                        change.consume()
-                        acc += amount
-                        if (abs(acc) >= 40.dp.toPx() && tools.size > 1) {
-                            val dir = if (acc < 0f) 1 else -1
-                            acc = 0f
-                            val i = tools.indexOf(state.tool).coerceAtLeast(0)
-                            actions.pick(tools[(i + dir + tools.size) % tools.size])
-                        }
-                    }
-                }
+                .stepThrough(state, tools, actions)
                 .semantics(mergeDescendants = true) { contentDescription = "${state.tool.title}. Choose another tool." }
                 .clickable { actions.toggleSwitcher() }
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.of(state.tool), null, tint = p.accent, modifier = Modifier.size(18.dp))
@@ -393,28 +438,63 @@ private fun TopBar(state: PanelState, tools: List<ToolId>, actions: PanelActions
                     Box(Modifier.size(if (on) 5.dp else 3.dp).clip(CircleShape).background(if (on) p.accent else p.dim))
                 }
             }
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(10.dp))
             Icon(Icons.Chevron, null, tint = p.muted, modifier = Modifier.size(16.dp).rotate(rot))
         }
-        Spacer(Modifier.width(8.dp))
-        IconTap(Icons.OpenOut, "Open ${state.tool.title} in Dot Tools") { actions.openTool(state.tool) }
+    }
+}
+
+/**
+ * For full-height tools: the same switcher shrunk to a small pill in the inner top corner,
+ * clear of the scale's markings, so the tool keeps the whole height.
+ */
+@Composable
+private fun BoxScope.FloatingSwitcher(visible: Boolean, right: Boolean, state: PanelState, tools: List<ToolId>, actions: PanelActions) {
+    val p = LocalPalette.current
+    AnimatedVisibility(
+        visible && !state.switcherOpen,
+        modifier = Modifier.align(if (right) Alignment.TopStart else Alignment.TopEnd).padding(10.dp),
+        enter = fadeIn(tween(220, delayMillis = 120)) + scaleIn(tween(220, delayMillis = 120), initialScale = 0.8f),
+        exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.8f),
+    ) {
+        Row(
+            Modifier
+                .height(40.dp)
+                .clip(Pill)
+                .background(p.raise.copy(alpha = 0.92f))
+                .border(1.dp, p.line, Pill)
+                .stepThrough(state, tools, actions)
+                .semantics(mergeDescendants = true) { contentDescription = "${state.tool.title}. Choose another tool." }
+                .clickable { actions.toggleSwitcher() }
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.of(state.tool), null, tint = p.accent, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Icon(Icons.Chevron, null, tint = p.muted, modifier = Modifier.size(14.dp))
+        }
     }
 }
 
 @Composable
-private fun SwitcherOverlay(state: PanelState, tools: List<ToolId>, actions: PanelActions) {
+private fun SwitcherOverlay(state: PanelState, tools: List<ToolId>, tall: Set<ToolId>, actions: PanelActions) {
     AnimatedVisibility(
         state.switcherOpen,
         enter = fadeIn(tween(160)) + slideInVertically(tween(220)) { -it / 12 },
         exit = fadeOut(tween(130)) + slideOutVertically(tween(160)) { -it / 12 },
     ) {
-        ToolGrid(state, tools, actions)
+        ToolGrid(state, tools, state.tool in tall, actions)
     }
 }
 
-/** Drops over the tool, so choosing never pushes the tool around or takes room of its own. */
+private enum class Extra(val title: String) { FULL("Full"), APP("App"), EDIT("Edit") }
+
+/**
+ * Drops over the tool, so choosing never pushes the tool around or takes room of its own.
+ * Under the tools: make this tool full height, open it in the app, or edit the panel.
+ */
 @Composable
-private fun ToolGrid(state: PanelState, tools: List<ToolId>, actions: PanelActions) {
+private fun ToolGrid(state: PanelState, tools: List<ToolId>, isTall: Boolean, actions: PanelActions) {
     val p = LocalPalette.current
     Column(
         Modifier
@@ -425,42 +505,63 @@ private fun ToolGrid(state: PanelState, tools: List<ToolId>, actions: PanelActio
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        val cells: List<ToolId?> = tools + listOf(null)
-        cells.chunked(3).forEach { row ->
+        tools.chunked(3).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { t ->
-                    Tile(t, t == state.tool, Modifier.weight(1f)) {
-                        if (t == null) actions.openSettings() else actions.pick(t)
-                    }
+                    Tile(Icons.of(t), t.title, t == state.tool, Modifier.weight(1f)) { actions.pick(t) }
                 }
                 repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+        Spacer(Modifier.height(2.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Extra.entries.forEach { e ->
+                val icon = when (e) {
+                    Extra.FULL -> Icons.Tall
+                    Extra.APP -> Icons.OpenOut
+                    Extra.EDIT -> Icons.Panel
+                }
+                Tile(icon, e.title, selected = e == Extra.FULL && isTall, modifier = Modifier.weight(1f), quiet = true) {
+                    when (e) {
+                        Extra.FULL -> actions.toggleTall()
+                        Extra.APP -> actions.openTool(state.tool)
+                        Extra.EDIT -> actions.openSettings()
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun Tile(t: ToolId?, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun Tile(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    selected: Boolean,
+    modifier: Modifier,
+    quiet: Boolean = false,
+    onClick: () -> Unit,
+) {
     val p = LocalPalette.current
     val fg = when {
         selected -> p.onAccent
-        t == null -> p.muted
+        quiet -> p.muted
         else -> p.fg
     }
     Column(
         modifier
-            .height(64.dp)
+            .height(if (quiet) 52.dp else 64.dp)
             .clip(SmallCorner)
-            .background(if (selected) p.accent else p.surface)
+            .background(if (selected) p.accent else if (quiet) p.bg else p.surface)
             .border(1.dp, if (selected) p.accent else p.line, SmallCorner)
             .clickable(onClick = onClick)
             .padding(6.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(if (t == null) Icons.Panel else Icons.of(t), null, tint = fg, modifier = Modifier.size(20.dp))
-        Spacer(Modifier.height(6.dp))
-        Label(t?.title ?: "Edit", color = fg, size = 9.sp)
+        Icon(icon, null, tint = fg, modifier = Modifier.size(if (quiet) 18.dp else 20.dp))
+        Spacer(Modifier.height(if (quiet) 4.dp else 6.dp))
+        Label(title, color = fg, size = 9.sp)
     }
 }
 

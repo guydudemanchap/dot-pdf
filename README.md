@@ -35,7 +35,7 @@ Install it the same way: tap the newest `DotTools-<number>.apk` on the Releases 
 
 - **Compass:** magnetic or true north, lock a bearing, point to a saved spot. Ticks every 15°, a firmer click at N, E, S and W.
 - **Level:** flat (bubble) and edge modes, hold, set your own zero. Clicks when it is level.
-- **Ruler:** real millimetres or inches on the screen, drag to measure, calibrate against a bank card.
+- **Scale:** real millimetres or inches. Two lines to drag, so the object needn't sit on zero. Add keeps a running total for things longer than the phone. Calibrate against a bank card.
 - **GPS:** coordinates, accuracy, altitude, speed, a dot sky plot of satellites. Copy, share, save spots.
 - **Sound:** decibels with a dot history, peak and average, ±1 dB calibration.
 - **Light:** lux with advice for reading, work and photos.
@@ -47,6 +47,7 @@ Install it the same way: tap the newest `DotTools-<number>.apk` on the Releases 
 - A short column of dots on the edge. It rests translucent and wakes when you touch it.
 - Pull it and the panel follows your finger, then springs open or shut. Tap opens it too; tap outside, swipe it back, or use Back to close.
 - One tool at a time. The button at the top picks which: tap it for the list, or swipe along it to step through tools.
+- Any tool can be set to Full: it then takes the whole height of the screen, flush with the edge, and the top bar folds into a small switcher in the corner. The scale is Full by default.
 - Hold the handle to toggle the torch without opening anything.
 - Everything is set in the app and changes the live handle as you go: side, position, length, thickness, resting visibility, panel width and height, which tools and in what order.
 - The handle stays inside Android's 200 dp gesture allowance, so Back still works on the rest of that edge.

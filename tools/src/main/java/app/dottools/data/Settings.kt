@@ -14,12 +14,12 @@ enum class ToolId(val title: String) {
     GPS("GPS"),
     SOUND("Sound"),
     LIGHT("Light"),
-    RULER("Ruler"),
+    RULER("Scale"),
     COUNTER("Counter"),
     ;
 
     companion object {
-        val defaultPanel = listOf(COMPASS, LEVEL, TORCH, GPS, LIGHT, COUNTER)
+        val defaultPanel = listOf(COMPASS, LEVEL, RULER, TORCH, GPS, LIGHT, COUNTER)
     }
 }
 
@@ -67,6 +67,8 @@ data class PanelConfig(
     val hideInLandscape: Boolean = true,
     val touchTick: Boolean = true,
     val holdForTorch: Boolean = true,
+    /** Tools that use the full height of the screen in the panel instead of the panel size. */
+    val tall: Set<ToolId> = setOf(ToolId.RULER),
 )
 
 data class Place(val name: String, val lat: Double, val lon: Double, val time: Long)
@@ -120,6 +122,11 @@ object Settings {
             hideInLandscape = p.getBoolean("p.hideLandscape", d.hideInLandscape),
             touchTick = p.getBoolean("p.touchTick", d.touchTick),
             holdForTorch = p.getBoolean("p.holdTorch", d.holdForTorch),
+            tall = p.getString("p.tall", null)
+                ?.split(',')
+                ?.mapNotNull { s -> ToolId.entries.firstOrNull { it.name == s } }
+                ?.toSet()
+                ?: d.tall,
         )
         counter.value = p.getInt("counter", 0)
         counterStep.value = p.getInt("counterStep", 1)
@@ -173,6 +180,7 @@ object Settings {
             putBoolean("p.hideLandscape", c.hideInLandscape)
             putBoolean("p.touchTick", c.touchTick)
             putBoolean("p.holdTorch", c.holdForTorch)
+            putString("p.tall", c.tall.joinToString(",") { it.name })
         }
     }
 

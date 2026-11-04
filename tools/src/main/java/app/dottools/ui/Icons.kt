@@ -39,6 +39,7 @@ object Icons {
     val Share = line("share", "M12 3v12M8 7l4-4 4 4M5 13v6a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-6")
     val Copy = line("copy", "M9 9h10v11H9zM5 15V4h10")
     val Plus = line("plus", "M12 5v14M5 12h14")
+    val Tall = line("tall", "M12 4v16M8 7.5l4-4 4 4M8 16.5l4 4 4-4")
     val Minus = line("minus", "M5 12h14")
     val Close = line("close", "M6 6l12 12M18 6L6 18")
     val Chevron = line("chevron", "M6 9l6 6 6-6")
