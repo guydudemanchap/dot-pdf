@@ -73,7 +73,7 @@ data class Step(val on: Boolean, val ms: Long, val charIndex: Int = -1)
 /** Ready-made light signals. Morse ones are sent at a speed that's easy to read by eye. */
 enum class Signal(val title: String, val text: String?, val note: String) {
     SOS("SOS", "SOS", "··· ––– ···, the international distress signal."),
-    ALPINE("Alpine distress", null, "Six flashes a minute, then a minute's pause. Used by mountain rescue; the reply is three a minute."),
+    ALPINE("Alpine", null, "Alpine distress: six flashes a minute, then a minute's pause. Used by mountain rescue; the reply is three a minute."),
     BEACON("Beacon", null, "A short flash every two seconds, so people can find you."),
     STROBE("Strobe", null, "Fast flashing to draw attention. Avoid it near anyone sensitive to flashing light."),
     HELP("HELP", "HELP", "The word HELP in Morse."),

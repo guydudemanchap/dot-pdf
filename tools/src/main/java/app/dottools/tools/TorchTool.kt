@@ -352,8 +352,12 @@ private fun SlideForSos(active: Boolean, onActivate: () -> Unit, onStop: () -> U
             drawRoundRect(p.accent.copy(alpha = 0.10f + 0.12f * k), size = androidx.compose.ui.geometry.Size(fillW, size.height), cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2))
             val left = pad + 56.dp.toPx() + 10.dp.toPx()
             val right = size.width - pad - 12.dp.toPx()
+            // Leave the words in the middle clear of dots.
+            val labelMid = size.width / 2f + 20.dp.toPx()
+            val labelHalf = 72.dp.toPx()
             for (i in 0 until marks) {
                 val x = left + (right - left) * i / (marks - 1)
+                if (!active && kotlin.math.abs(x - labelMid) < labelHalf) continue
                 val passed = x < fillW
                 drawCircle(if (passed) p.accent else p.dim, if (i == marks - 1) 3.dp.toPx() else 2.dp.toPx(), Offset(x, size.height / 2))
             }
