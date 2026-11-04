@@ -3,6 +3,8 @@ package app.dottools.data
 import android.content.Context
 import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
+import app.dottools.core.Instrument
+import app.dottools.core.Quantity
 import org.json.JSONArray
 import org.json.JSONObject
 import android.provider.Settings as AndroidSettings
@@ -10,16 +12,24 @@ import android.provider.Settings as AndroidSettings
 enum class ToolId(val title: String) {
     COMPASS("Compass"),
     LEVEL("Level"),
+    RULER("Scale"),
     TORCH("Torch"),
+    TIMER("Timer"),
+    STOPWATCH("Stopwatch"),
+    METRONOME("Metronome"),
+    TUNER("Tuner"),
+    CONVERTER("Converter"),
     GPS("GPS"),
     SOUND("Sound"),
     LIGHT("Light"),
-    RULER("Scale"),
     COUNTER("Counter"),
     ;
 
     companion object {
-        val defaultPanel = listOf(COMPASS, LEVEL, RULER, TORCH, GPS, LIGHT, COUNTER)
+        val defaultPanel = listOf(COMPASS, LEVEL, RULER, TORCH, TIMER, STOPWATCH, METRONOME, TUNER, CONVERTER, GPS, LIGHT, COUNTER)
+
+        /** Added in the second round; existing panels get them appended once. */
+        val roundTwo = listOf(TIMER, STOPWATCH, METRONOME, TUNER, CONVERTER)
     }
 }
 
@@ -68,7 +78,7 @@ data class PanelConfig(
     val touchTick: Boolean = true,
     val holdForTorch: Boolean = true,
     /** Tools that use the full height of the screen in the panel instead of the panel size. */
-    val tall: Set<ToolId> = setOf(ToolId.RULER),
+    val tall: Set<ToolId> = setOf(ToolId.RULER, ToolId.CONVERTER),
 )
 
 data class Place(val name: String, val lat: Double, val lon: Double, val time: Long)
@@ -90,6 +100,11 @@ object Settings {
     val rulerInches = MutableStateFlow(false)
     val rulerScale = MutableStateFlow(1f)
     val soundOffset = MutableStateFlow(0f)
+    val tunerInstrument = MutableStateFlow(Instrument.CHROMATIC)
+    val a4 = MutableStateFlow(440)
+    val converterQuantity = MutableStateFlow(Quantity.LENGTH)
+    val converterUnits = MutableStateFlow<Map<Quantity, String>>(emptyMap())
+    val converterEntries = MutableStateFlow<Map<Quantity, String>>(emptyMap())
 
     fun init(context: Context) {
         val p = context.getSharedPreferences("dottools", Context.MODE_PRIVATE)
@@ -103,11 +118,26 @@ object Settings {
             feel = enumOr(p.getString("feel", null), Feel.FULL),
         )
         val d = PanelConfig()
-        val tools = p.getString("p.tools", null)
+        val saved = p.getString("p.tools", null)
             ?.split(',')
             ?.mapNotNull { s -> ToolId.entries.firstOrNull { it.name == s } }
             ?.takeIf { it.isNotEmpty() }
-            ?: d.tools
+        val version = p.getInt("p.version", 0)
+        // A panel set up before round two gets the new tools added at the end, once.
+        val tools = when {
+            saved == null -> d.tools
+            version < 2 -> saved + ToolId.roundTwo.filter { it !in saved }
+            else -> saved
+        }
+        val savedTall = p.getString("p.tall", null)
+            ?.split(',')
+            ?.mapNotNull { s -> ToolId.entries.firstOrNull { it.name == s } }
+            ?.toSet()
+        val tall = when {
+            savedTall == null -> d.tall
+            version < 2 -> savedTall + ToolId.CONVERTER
+            else -> savedTall
+        }
         panel.value = PanelConfig(
             enabled = p.getBoolean("p.enabled", d.enabled),
             side = enumOr(p.getString("p.side", null), d.side),
@@ -122,12 +152,15 @@ object Settings {
             hideInLandscape = p.getBoolean("p.hideLandscape", d.hideInLandscape),
             touchTick = p.getBoolean("p.touchTick", d.touchTick),
             holdForTorch = p.getBoolean("p.holdTorch", d.holdForTorch),
-            tall = p.getString("p.tall", null)
-                ?.split(',')
-                ?.mapNotNull { s -> ToolId.entries.firstOrNull { it.name == s } }
-                ?.toSet()
-                ?: d.tall,
+            tall = tall,
         )
+        if (version < 2) {
+            p.edit()
+                .putInt("p.version", 2)
+                .putString("p.tools", tools.joinToString(",") { it.name })
+                .putString("p.tall", tall.joinToString(",") { it.name })
+                .apply()
+        }
         counter.value = p.getInt("counter", 0)
         counterStep.value = p.getInt("counterStep", 1)
         compassTarget.value = p.getInt("compassTarget", -1)
@@ -135,6 +168,11 @@ object Settings {
         rulerInches.value = p.getBoolean("rulerInches", false)
         rulerScale.value = p.getFloat("rulerScale", 1f)
         soundOffset.value = p.getFloat("soundOffset", 0f)
+        tunerInstrument.value = enumOr(p.getString("tu.instrument", null), Instrument.CHROMATIC)
+        a4.value = p.getInt("tu.a4", 440).coerceIn(415, 466)
+        converterQuantity.value = enumOr(p.getString("cv.q", null), Quantity.LENGTH)
+        converterUnits.value = Quantity.entries.mapNotNull { q -> p.getString("cv.u.${q.name}", null)?.let { q to it } }.toMap()
+        converterEntries.value = Quantity.entries.mapNotNull { q -> p.getString("cv.e.${q.name}", null)?.let { q to it } }.toMap()
         places.value = try {
             val arr = JSONArray(p.getString("places", "[]"))
             (0 until arr.length()).map { i ->
@@ -212,6 +250,32 @@ object Settings {
     fun setRulerScale(v: Float) {
         rulerScale.value = v
         edit { putFloat("rulerScale", v) }
+    }
+
+    fun setTunerInstrument(i: Instrument) {
+        tunerInstrument.value = i
+        edit { putString("tu.instrument", i.name) }
+    }
+
+    fun setA4(hz: Int) {
+        val v = hz.coerceIn(415, 466)
+        a4.value = v
+        edit { putInt("tu.a4", v) }
+    }
+
+    fun setConverterQuantity(q: Quantity) {
+        converterQuantity.value = q
+        edit { putString("cv.q", q.name) }
+    }
+
+    fun setConverterUnit(q: Quantity, id: String) {
+        converterUnits.value = converterUnits.value + (q to id)
+        edit { putString("cv.u.${q.name}", id) }
+    }
+
+    fun setConverterEntry(q: Quantity, text: String) {
+        converterEntries.value = converterEntries.value + (q to text)
+        edit { putString("cv.e.${q.name}", text) }
     }
 
     fun setSoundOffset(v: Float) {

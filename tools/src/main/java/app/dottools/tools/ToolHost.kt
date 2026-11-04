@@ -44,6 +44,11 @@ fun ToolContent(id: ToolId, env: ToolEnv, modifier: Modifier = Modifier) {
             ToolId.LIGHT -> LightTool(env)
             ToolId.RULER -> RulerTool(env)
             ToolId.COUNTER -> CounterTool(env)
+            ToolId.TIMER -> TimerTool(env)
+            ToolId.STOPWATCH -> StopwatchTool(env)
+            ToolId.METRONOME -> MetronomeTool(env)
+            ToolId.TUNER -> TunerTool(env)
+            ToolId.CONVERTER -> ConverterTool(env)
         }
     }
 }

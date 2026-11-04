@@ -40,7 +40,14 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Text
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.os.SystemClock
+import androidx.compose.runtime.produceState
+import app.dottools.core.TimeText
 import app.dottools.data.Accent
+import app.dottools.engine.CountdownTimer
+import app.dottools.engine.Metronome
+import app.dottools.engine.Stopwatch
+import kotlinx.coroutines.delay
 import app.dottools.data.CrashLog
 import app.dottools.data.Settings
 import app.dottools.data.ToolId
@@ -265,5 +272,51 @@ private fun LiveValue(id: ToolId) {
         }
         ToolId.SOUND -> Label("TAP TO LISTEN", color = p.fg)
         ToolId.RULER -> Label("MM · INCH", color = p.fg)
+        ToolId.TIMER -> {
+            val t by CountdownTimer.state.collectAsState()
+            val running = t.phase == CountdownTimer.Phase.RUNNING
+            val now by produceState(System.currentTimeMillis(), running) {
+                while (running) {
+                    value = System.currentTimeMillis()
+                    delay(250)
+                }
+            }
+            when (t.phase) {
+                CountdownTimer.Phase.IDLE -> Label("SET · ${TimeText.short(t.duration).uppercase()}", color = p.fg)
+                CountdownTimer.Phase.RINGING -> Num("00:00", 30.sp, color = p.accent)
+                CountdownTimer.Phase.PAUSED -> Num(TimeText.countdown(t.remaining), 30.sp, color = p.muted)
+                CountdownTimer.Phase.RUNNING -> Num(TimeText.countdown(t.left(now)), 30.sp, color = p.accent)
+            }
+        }
+        ToolId.STOPWATCH -> {
+            val sw by Stopwatch.state.collectAsState()
+            val running = sw.running
+            val now by produceState(SystemClock.elapsedRealtime(), running) {
+                value = SystemClock.elapsedRealtime()
+                while (running) {
+                    delay(250)
+                    value = SystemClock.elapsedRealtime()
+                }
+            }
+            if (sw.idle) {
+                Label("START", color = p.fg)
+            } else {
+                Num(TimeText.stopwatch(sw.elapsed(now)).first, 30.sp, color = if (running) p.accent else p.fg)
+            }
+        }
+        ToolId.METRONOME -> {
+            val bpm by Metronome.bpm.collectAsState()
+            val on by Metronome.running.collectAsState()
+            Row(verticalAlignment = Alignment.Bottom) {
+                Num("$bpm", 30.sp, color = if (on) p.accent else p.fg)
+                Spacer(Modifier.width(4.dp))
+                Label("BPM", Modifier.padding(bottom = 5.dp))
+            }
+        }
+        ToolId.TUNER -> {
+            val a4 by Settings.a4.collectAsState()
+            Label("A4 = $a4 HZ", color = p.fg)
+        }
+        ToolId.CONVERTER -> Label("LAKH · BIGHA · °F", color = p.fg)
     }
 }

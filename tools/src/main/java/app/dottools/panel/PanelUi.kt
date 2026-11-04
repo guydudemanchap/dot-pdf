@@ -81,6 +81,8 @@ import androidx.compose.ui.unit.sp
 import app.dottools.data.Settings
 import app.dottools.data.Side
 import app.dottools.data.ToolId
+import app.dottools.core.Tick
+import app.dottools.engine.Metronome
 import app.dottools.sensors.Torch
 import app.dottools.sensors.rememberGranted
 import app.dottools.tools.ToolContent
@@ -149,6 +151,18 @@ fun HandleUi(state: PanelState, actions: PanelActions) {
             if (state.flash > 0) {
                 pulse.snapTo(1f)
                 pulse.animateTo(0f, tween(650))
+            }
+        }
+        // While the metronome plays, the handle beats with it: a quiet way to see it's still on.
+        val ticking by Metronome.running.collectAsState()
+        val beatPulse by Metronome.pulse.collectAsState()
+        val beat = remember { Animatable(0f) }
+        LaunchedEffect(beatPulse.count) {
+            if (ticking && beatPulse.beatInBar >= 0) {
+                beat.snapTo(if (beatPulse.tick == Tick.SUB) 0.35f else if (beatPulse.tick == Tick.ACCENT) 1f else 0.7f)
+                beat.animateTo(0f, tween(240))
+            } else {
+                beat.snapTo(0f)
             }
         }
         // Stay awake a moment after you let go, then fade back to resting.
@@ -225,7 +239,8 @@ fun HandleUi(state: PanelState, actions: PanelActions) {
                 },
         ) {
             val open = state.progress.floatValue.coerceIn(0f, 1f)
-            val a = rest * (1f - open)
+            val b = beat.value
+            val a = maxOf(rest, b * 0.9f) * (1f - open)
             if (a <= 0.01f) return@Canvas
             val base = cfg.thickness.dp.dp.toPx() / 2f
             val gap = base * 2f + 3.dp.toPx()
@@ -242,8 +257,9 @@ fun HandleUi(state: PanelState, actions: PanelActions) {
                 val t = i / (count - 1f)
                 val taper = 0.55f + 0.45f * sin(t * PI.toFloat()).pow(0.4f)
                 val near = if (fy >= 0f) exp(-((y - fy) / sigma).pow(2)) else 0f
-                val grow = 1f + swell * (0.2f + 0.75f * near) + bump * 0.6f
-                drawCircle(tint, base * taper * grow, Offset(cx + dir * swell * near * 5.dp.toPx(), y), alpha = a)
+                val grow = 1f + swell * (0.2f + 0.75f * near) + bump * 0.6f + b * 0.45f
+                val color = if (b > 0.05f && !state.pressed) p.accent else tint
+                drawCircle(color, base * taper * grow, Offset(cx + dir * swell * near * 5.dp.toPx(), y), alpha = a)
             }
         }
     }
@@ -575,7 +591,7 @@ private fun PanelTool(t: ToolId, right: Boolean, actions: PanelActions) {
     val mic = rememberGranted(Manifest.permission.RECORD_AUDIO)
     val asleep = Build.VERSION.SDK_INT >= 30 && when (t) {
         ToolId.GPS -> location && (live and ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) == 0
-        ToolId.SOUND -> mic && (live and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) == 0
+        ToolId.SOUND, ToolId.TUNER -> mic && (live and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) == 0
         else -> false
     }
     if (asleep) {
@@ -586,7 +602,11 @@ private fun PanelTool(t: ToolId, right: Boolean, actions: PanelActions) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Body(
-                "Open Dot Tools once since the phone restarted, and ${if (t == ToolId.GPS) "the GPS" else "the sound meter"} will work here too.",
+                "Open Dot Tools once since the phone restarted, and ${when (t) {
+                    ToolId.GPS -> "the GPS"
+                    ToolId.TUNER -> "the tuner"
+                    else -> "the sound meter"
+                }} will work here too.",
                 color = p.muted, size = 14.sp,
             )
             DotButton("Open Dot Tools", primary = true) { actions.openTool(t) }

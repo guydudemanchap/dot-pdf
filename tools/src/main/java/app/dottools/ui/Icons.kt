@@ -32,6 +32,11 @@ object Icons {
     val Light = line("light", "M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4")
     val Torch = line("torch", "M8 3h8v4l-2 4v10h-4V11L8 7zM8 7h8")
     val Counter = line("counter", "M5 5h14v14H5zM12 9v6M9 12h6")
+    val Timer = line("timer", "M7 3h10M7 21h10M8 3v2c0 3 8 4 8 7s-8 4-8 7v2M16 3v2c0 3-8 4-8 7s8 4 8 7v2")
+    val Stopwatch = line("stopwatch", "M12 7a7 7 0 1 0 0 14a7 7 0 1 0 0-14zM10 3h4M12 3v4M12 14l3-3M18.5 6.5l1.5-1.5")
+    val Metronome = line("metronome", "M10 3h4l5 18H5zM12 16l4-10M7.2 14h9.6")
+    val Tuner = line("tuner", "M9 3v7a3 3 0 0 0 6 0V3M12 13v8")
+    val Converter = line("converter", "M4 8h15l-3.5-3.5M20 16H5l3.5 3.5")
     val Panel = line("panel", "M5 4h14v16H5zM15 4v16M17.5 10v4")
     val Style = line("style", "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4")
     val Lock = line("lock", "M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3")
@@ -63,5 +68,10 @@ object Icons {
         ToolId.LIGHT -> Light
         ToolId.RULER -> Ruler
         ToolId.COUNTER -> Counter
+        ToolId.TIMER -> Timer
+        ToolId.STOPWATCH -> Stopwatch
+        ToolId.METRONOME -> Metronome
+        ToolId.TUNER -> Tuner
+        ToolId.CONVERTER -> Converter
     }
 }

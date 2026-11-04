@@ -103,6 +103,7 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
     }
 
     override fun onCreate() {
+        current = this
         saved.performAttach()
         saved.performRestore(null)
         super.onCreate()
@@ -144,6 +145,7 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
     }
 
     override fun onDestroy() {
+        if (current === this) current = null
         closeNow()
         removeHandle()
         try {
@@ -487,6 +489,19 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
     }
 
     companion object {
+        /** The running panel, for the debug build's automated checks only. */
+        @Volatile
+        private var current: PanelService? = null
+
+        fun qaOpen() = current?.actions?.tap()
+
+        fun qaClose() = current?.actions?.close()
+
+        fun qaPick(tool: ToolId) {
+            val s = current
+            if (s != null) s.actions.pick(tool) else Settings.updatePanel { it.copy(lastTool = tool) }
+        }
+
         private const val CHANNEL = "panel"
         private const val NOTE_ID = 7
         private const val HANDLE_WIDTH_DP = 28

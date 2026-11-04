@@ -8,7 +8,11 @@ import android.content.Intent
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
-            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> PanelService.start(context, fromApp = false)
+            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                // Android forgets alarms on restart; set a running timer again.
+                app.dottools.engine.CountdownTimer.reschedule(context)
+                PanelService.start(context, fromApp = false)
+            }
         }
     }
 }
