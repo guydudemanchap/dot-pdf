@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="dot_black">#FF000000</color>
+    <color name="dot_orange">#FFD9652B</color>
+    <color name="dot_fg">#FFECE8E3</color>
+</resources>
