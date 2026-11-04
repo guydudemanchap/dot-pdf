@@ -461,7 +461,12 @@ fun ReaderScreen(id: String, onBack: () -> Unit, onOpenDoc: (String) -> Unit, se
                 val callbacks = PageCallbacks(
                     onTap = { if (tool == Tool.NONE) barsVisible = !barsVisible },
                     onDoubleTap = {
-                        if (scale > 1.2f) { scale = 1f; panX = 0f } else scale = 2f
+                        if (scale > 1.2f) {
+                            scale = 1f
+                            panX = 0f
+                        } else {
+                            scale = 2f
+                        }
                     },
                     onPlaceText = { page, x, y -> textDraft = TextDraft(page, x, y, "", null, sizeLevel) },
                     onEditText = { eid ->
