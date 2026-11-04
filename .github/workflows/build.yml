@@ -93,6 +93,20 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
           script: bash ci/tools-qa.sh
 
+      - name: Publish screenshots to the qa branch
+        if: always()
+        run: |
+          [ -d qa ] || exit 0
+          mkdir -p qa/tests && cp -r tools/build/reports/tests/. qa/tests/ 2>/dev/null || true
+          cd qa
+          git init -q
+          git config user.name "dot-qa"
+          git config user.email "dot-qa@users.noreply.github.com"
+          git checkout -q -b qa
+          git add -A
+          git commit -q -m "QA run ${{ github.run_number }}"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" qa
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:

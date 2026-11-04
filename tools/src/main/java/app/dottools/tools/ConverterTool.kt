@@ -111,6 +111,9 @@ fun ConverterTool(env: ToolEnv) {
 
     val compact = env.compact
     val pad = if (compact) 12.dp else 16.dp
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+    // A short panel (not full height): smaller keys so the results still get some room.
+    val short = compact && maxHeight < 460.dp
     val base = from.toBase(entry.value)
     val results = Units.of(quantity).filter { it.id != from.id }
 
@@ -158,7 +161,8 @@ fun ConverterTool(env: ToolEnv) {
             CopiedNote(note, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp))
         }
 
-        Keypad(entry, compact, pad, ::type)
+        Keypad(entry, compact, short, pad, ::type)
+    }
     }
 }
 
@@ -261,13 +265,13 @@ private fun ResultRow(value: String, name: String, symbol: String, compact: Bool
 
 /** A phone-style keypad. Each key clicks under your finger; hold ⌫ to clear. */
 @Composable
-private fun Keypad(entry: Entry, compact: Boolean, pad: androidx.compose.ui.unit.Dp, type: (Entry) -> Unit) {
+private fun Keypad(entry: Entry, compact: Boolean, short: Boolean, pad: androidx.compose.ui.unit.Dp, type: (Entry) -> Unit) {
     val p = LocalPalette.current
-    val h = if (compact) 42.dp else 54.dp
+    val h = if (short) 34.dp else if (compact) 42.dp else 54.dp
     val size = if (compact) 20.sp else 24.sp
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = pad, vertical = if (compact) 8.dp else 12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        Modifier.fillMaxWidth().padding(horizontal = pad, vertical = if (short) 4.dp else if (compact) 8.dp else 12.dp),
+        verticalArrangement = Arrangement.spacedBy(if (short) 4.dp else 6.dp),
     ) {
         listOf("123", "456", "789").forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

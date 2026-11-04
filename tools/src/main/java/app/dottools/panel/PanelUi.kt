@@ -393,7 +393,7 @@ fun PanelUi(state: PanelState, actions: PanelActions) {
                 }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     Crossfade(state.tool, animationSpec = tween(200), label = "tool") { t ->
-                        PanelTool(t, right, actions)
+                        PanelTool(t, right, t in cfg.tall, actions)
                     }
                     FloatingSwitcher(tall, right, state, cfg.tools, actions)
                     SwitcherOverlay(state, cfg.tools, actions)
@@ -585,7 +585,7 @@ private fun Tile(
 
 /** One tool, compact. GPS and sound can need the app opened once after a restart before they run here. */
 @Composable
-private fun PanelTool(t: ToolId, right: Boolean, actions: PanelActions) {
+private fun PanelTool(t: ToolId, right: Boolean, tall: Boolean, actions: PanelActions) {
     val live by PanelService.liveTypes.collectAsState()
     val location = rememberGranted(Manifest.permission.ACCESS_FINE_LOCATION)
     val mic = rememberGranted(Manifest.permission.RECORD_AUDIO)
@@ -622,5 +622,8 @@ private fun PanelTool(t: ToolId, right: Boolean, actions: PanelActions) {
             onLeave = { actions.leave() },
         )
     }
-    ToolContent(t, env)
+    // Full height: the floating switcher sits in the top corner, so leave it room.
+    // The scale is the exception: its markings start at the top and its grips sit clear of the button.
+    val clearance = if (tall && t != ToolId.RULER) 56.dp else 0.dp
+    ToolContent(t, env, Modifier.padding(top = clearance))
 }
