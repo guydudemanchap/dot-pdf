@@ -97,9 +97,31 @@ sleep 3
 shot panel-00-handle
 HY=$((H * 42 / 100))
 
+# The emulator does heavy background work after boot (system GC pauses of many seconds);
+# give it a chance to calm down so a dropped touch isn't mistaken for a bug.
+settle() {
+  for i in $(seq 1 40); do
+    LOAD=$(adb shell cat /proc/loadavg 2>/dev/null | cut -d' ' -f1)
+    awk "BEGIN { exit !($LOAD < 3.0) }" && return 0
+    sleep 2
+  done
+  echo "   (emulator still busy: load $LOAD)"
+}
+
 log "a real swipe in from the right edge (first open)"
+settle
 adb shell input swipe $((W - 2)) "$HY" $((W / 3)) "$HY" 280
-if wait_panel; then
+if ! wait_panel; then
+  # Only retry if the system was visibly stalled; a second miss is a real failure.
+  if grep -q "WaitForGcToComplete\|Application Not Responding" <(adb logcat -d -t 400 2>/dev/null); then
+    echo "   the first swipe was lost while the emulator was stalled; trying once more"
+    PANEL_FAIL=0
+    settle
+    adb shell input swipe $((W - 2)) "$HY" $((W / 3)) "$HY" 280
+    wait_panel
+  fi
+fi
+if panel_up; then
   sleep 1.5
   if panel_up; then echo "   swipe: the panel opened and stayed open"; else echo "!! swipe: the panel opened, then closed by itself"; PANEL_FAIL=1; fi
 fi
