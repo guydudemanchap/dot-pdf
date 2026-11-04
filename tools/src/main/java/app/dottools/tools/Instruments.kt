@@ -36,11 +36,7 @@ import kotlin.math.sin
 
 private fun rad(deg: Float) = Math.toRadians(deg.toDouble())
 
-/** A point on a circle, 0° at the top, clockwise. */
-private fun polar(c: Offset, r: Float, deg: Float): Offset {
-    val a = rad(deg - 90f)
-    return Offset(c.x + r * cos(a).toFloat(), c.y + r * sin(a).toFloat())
-}
+// polar() lives in Dials.kt: 0° at the top, clockwise, the same convention.
 
 /** A ring of marks: dots or short radial lines, depending on the style. */
 private fun DrawScope.ring(c: Offset, r: Float, count: Int, rings: Rings, color: Color, mark: Float, skip: Int = 0) {
