@@ -338,13 +338,7 @@ fun PanelUi(state: PanelState, actions: PanelActions) {
                     Crossfade(state.tool, animationSpec = tween(200), label = "tool") { t ->
                         PanelTool(t, right, actions)
                     }
-                    AnimatedVisibility(
-                        state.switcherOpen,
-                        enter = fadeIn(tween(160)) + slideInVertically(tween(220)) { -it / 12 },
-                        exit = fadeOut(tween(130)) + slideOutVertically(tween(160)) { -it / 12 },
-                    ) {
-                        ToolGrid(state, cfg.tools, actions)
-                    }
+                    SwitcherOverlay(state, cfg.tools, actions)
                 }
             }
         }
@@ -404,6 +398,17 @@ private fun TopBar(state: PanelState, tools: List<ToolId>, actions: PanelActions
         }
         Spacer(Modifier.width(8.dp))
         IconTap(Icons.OpenOut, "Open ${state.tool.title} in Dot Tools") { actions.openTool(state.tool) }
+    }
+}
+
+@Composable
+private fun SwitcherOverlay(state: PanelState, tools: List<ToolId>, actions: PanelActions) {
+    AnimatedVisibility(
+        state.switcherOpen,
+        enter = fadeIn(tween(160)) + slideInVertically(tween(220)) { -it / 12 },
+        exit = fadeOut(tween(130)) + slideOutVertically(tween(160)) { -it / 12 },
+    ) {
+        ToolGrid(state, tools, actions)
     }
 }
 
