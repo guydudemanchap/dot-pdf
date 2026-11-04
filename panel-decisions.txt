@@ -1,0 +1,32 @@
+11-04 21:02:05.755  2576  2576 I DotPanel: handle released: speed -0.0, pulled 0.911746, open
+11-04 21:03:41.992  2576  2576 I DotPanel: closed by Back
+11-04 21:03:46.582  2576  2576 I DotPanel: handle released: speed -0.0, pulled 0.911746, open
+11-04 21:03:48.749  2576  2576 I DotPanel: closed by a tap outside or the app
+11-04 21:03:57.352  2576  2576 I DotPanel: opened by a tap
+11-04 21:04:06.817  2576  2576 I DotPanel: closed by Back
+11-04 21:04:11.581  2576  2576 I DotPanel: opened by a tap
+11-04 21:04:14.463  2576  2576 I DotPanel: closed by a tap outside or the app
+11-04 21:04:21.357  2576  2576 I DotPanel: opened by a tap
+11-04 21:04:39.230  2576  2576 I DotPanel: panel released: speed -0.0, at 0.91873014, stay
+11-04 21:04:47.662  2576  2576 I DotPanel: closed by a tap outside or the app
+11-04 21:04:48.443  2576  2576 I DotPanel: closed by a tap outside or the app
+11-04 21:04:53.764  2576  2576 I DotPanel: opened by a tap
+11-04 21:04:55.813  2576  2576 I DotPanel: closed by a tap outside or the app
+11-04 21:04:58.805  2576  2576 I DotPanel: opened by a tap
+11-04 21:05:01.551  2576  2576 I DotPanel: closed by a tap outside or the app
+11-04 21:05:16.086  2576  2576 I DotPanel: opened by a tap
+11-04 21:05:18.359  2576  2576 I DotPanel: panel released: speed 0.5955118, at 1.0189968, stay
+11-04 21:05:19.324  2576  2576 I DotPanel: panel released: speed 0.3867537, at 1.0167619, stay
+11-04 21:05:20.703  2576  2576 I DotPanel: closed by a tap outside or the app
+11-04 21:05:21.261  2576  2576 I DotPanel: opened by a tap
+11-04 21:05:23.906  2576  2576 I DotPanel: closed by a tap outside or the app
+11-04 21:05:24.379  2576  2576 I DotPanel: closed by a tap outside or the app
+11-04 21:05:28.461  2576  2576 I DotPanel: opened by a tap
+11-04 21:05:29.501  2576  2576 I DotPanel: panel released: speed 0.7062959, at 1.0098125, stay
+11-04 21:05:30.792  2576  2576 I DotPanel: closed by a tap outside or the app
+11-04 21:05:31.598  2576  2576 I DotPanel: closed by a tap outside or the app
+11-04 21:05:59.645  2576  2576 I DotPanel: opened by a tap
+11-04 21:06:02.511  2576  2576 I DotPanel: closed by a tap outside or the app
+11-04 21:06:52.151  2576  2576 I DotPanel: opened by a tap
+11-04 21:06:53.774  2576  2576 I DotPanel: closed by a tap outside or the app
+11-04 21:06:53.829  2576  2576 I DotPanel: closed by a tap outside or the app
