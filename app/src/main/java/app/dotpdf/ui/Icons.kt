@@ -62,4 +62,5 @@ object DotIcons {
     val Rename = line("rename", "M4 20h4L18 10l-4-4L4 16zM13 7l4 4M14 20h6")
     val Up = line("up", "M5 15l7-7 7 7")
     val Down = line("down", "M5 9l7 7 7-7")
+    val Sliders = line("sliders", "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4")
 }

@@ -13,7 +13,7 @@ import app.dotpdf.screens.DotApp
 import app.dotpdf.ui.DotTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 
-class MainActivity : ComponentActivity() {
+class DotActivity : ComponentActivity() {
     private val incoming = MutableStateFlow<Uri?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {

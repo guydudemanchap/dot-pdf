@@ -19,6 +19,7 @@ Every push to `main` builds a new APK automatically (see **Actions**). Newer bui
 - **Organize pages:** rotate, reorder, delete, extract to a new PDF, and add another PDF to the end.
 - **Tools:** scan with the camera (edge detection), photos to PDF, merge PDFs, compress, lock with a password, unlock locked PDFs.
 - **Open with:** appears in Android's "Open with" and Share menus for PDFs.
+- **App icon:** six icons to choose from in Settings (the sliders at the top of the library), switched without reinstalling.
 
 ## Built with
 

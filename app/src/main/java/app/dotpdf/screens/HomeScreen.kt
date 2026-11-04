@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -41,11 +42,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.dotpdf.DotApplication
@@ -69,6 +72,8 @@ import app.dotpdf.ui.SheetRow
 import app.dotpdf.ui.SheetSurface
 import app.dotpdf.ui.Toaster
 import app.dotpdf.ui.findActivity
+import app.dotpdf.util.AppIcon
+import app.dotpdf.util.AppIcons
 import app.dotpdf.util.agoText
 import app.dotpdf.util.copyUriTo
 import app.dotpdf.util.shareFile
@@ -97,6 +102,9 @@ fun HomeScreen(onOpen: (String) -> Unit, onMerge: (List<Uri>) -> Unit, setBusy: 
     var renameFor by remember { mutableStateOf<DocEntry?>(null) }
     var deleteFor by remember { mutableStateOf<DocEntry?>(null) }
     var exportFor by remember { mutableStateOf<DocEntry?>(null) }
+    var settingsOpen by remember { mutableStateOf(false) }
+    var currentIcon by remember { mutableStateOf(AppIcons.current(context)) }
+    var pendingIcon by remember { mutableStateOf<AppIcon?>(null) }
 
     val openLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
@@ -180,6 +188,8 @@ fun HomeScreen(onOpen: (String) -> Unit, onMerge: (List<Uri>) -> Unit, setBusy: 
                         Box(Modifier.size(9.dp).clip(CircleShape).background(Dot.Accent))
                         Spacer(Modifier.width(6.dp))
                         DotsText("PDF", size = 30, color = Dot.Muted)
+                        Spacer(Modifier.weight(1f))
+                        IconTap(DotIcons.Sliders, "Settings") { settingsOpen = true }
                     }
                     Spacer(Modifier.height(6.dp))
                     Text("Read, mark up, sign and fix PDFs. Everything stays on this phone.", style = DotType.small)
@@ -235,6 +245,47 @@ fun HomeScreen(onOpen: (String) -> Unit, onMerge: (List<Uri>) -> Unit, setBusy: 
             }
         }
 
+        SheetOverlay(visible = settingsOpen, onDismiss = { settingsOpen = false }) {
+            SheetSurface(title = "Settings", onClose = { settingsOpen = false }) {
+                Column(Modifier.padding(horizontal = 18.dp).padding(top = 4.dp, bottom = 18.dp)) {
+                    Label("App icon")
+                    Spacer(Modifier.height(10.dp))
+                    AppIcons.all.chunked(3).forEach { row ->
+                        Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            row.forEach { icon ->
+                                IconChoice(icon, selected = icon == currentIcon, modifier = Modifier.weight(1f)) {
+                                    if (icon != currentIcon) pendingIcon = icon
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        "Switch any time, no update needed. Your home screen drops the old icon when you switch, so add the new one from the app drawer.",
+                        style = DotType.small,
+                    )
+                }
+            }
+        }
+
+        pendingIcon?.let { icon ->
+            ConfirmDialog(
+                title = "Use ${icon.name}?",
+                message = "Your home screen will lose the current Dot PDF icon. Add the new one from the app drawer. Dot PDF may close for a second while Android swaps it.",
+                confirm = "Switch",
+                onDismiss = { pendingIcon = null },
+                onConfirm = {
+                    pendingIcon = null
+                    try {
+                        AppIcons.select(context, icon)
+                        currentIcon = icon
+                        Toaster.show("Icon changed. Find it in your app drawer.")
+                    } catch (_: Exception) {
+                        Toaster.show("Android didn’t allow the icon change.")
+                    }
+                },
+            )
+        }
+
         renameFor?.let { doc ->
             var name by remember(doc.id) { mutableStateOf(stripPdf(doc.name)) }
             DotDialog(
@@ -274,6 +325,26 @@ private fun ToolTile(icon: ImageVector, label: String, modifier: Modifier = Modi
     ) {
         Icon(icon, label, tint = if (primary) androidx.compose.ui.graphics.Color.Black else Dot.Fg, modifier = Modifier.size(24.dp))
         Label(label, color = if (primary) androidx.compose.ui.graphics.Color.Black else Dot.Fg)
+    }
+}
+
+@Composable
+private fun IconChoice(icon: AppIcon, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Column(
+        modifier
+            .clip(BoxShape)
+            .background(if (selected) Dot.AccentSoft else Color.Transparent)
+            .border(1.dp, if (selected) Dot.Accent else Dot.Line, BoxShape)
+            .clickable(onClick = onClick)
+            .padding(vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        // The foreground is a 108dp adaptive layer; the visible circle is the middle 72dp.
+        Box(Modifier.size(52.dp).clip(CircleShape).background(Color.Black), contentAlignment = Alignment.Center) {
+            Image(painterResource(icon.foreground), icon.name, Modifier.requiredSize(78.dp))
+        }
+        Label(icon.name, color = if (selected) Dot.Fg else Dot.Muted)
     }
 }
 
