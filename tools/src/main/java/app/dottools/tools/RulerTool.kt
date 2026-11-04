@@ -118,14 +118,15 @@ fun RulerTool(env: ToolEnv) {
                 .fillMaxSize()
                 .pointerInput(pxPerMm) {
                     val top = 10.dp.toPx()
-                    val limit = size.height - top - 4.dp.toPx()
+                    // Read the size at each touch: in the panel it changes when a tool goes full height.
+                    fun limit() = (size.height - top - 4.dp.toPx()).coerceAtLeast(0f)
                     awaitEachGesture {
                         val down = awaitFirstDown()
-                        val y0 = (down.position.y - top).coerceIn(0f, limit)
+                        val y0 = (down.position.y - top).coerceIn(0f, limit())
                         // Grab whichever line is nearer to the finger.
                         val movingStart = abs(y0 - startPx) < abs(y0 - endPx)
                         fun set(y: Float) {
-                            val v = (y - top).coerceIn(0f, limit)
+                            val v = (y - top).coerceIn(0f, limit())
                             if (movingStart) startPx = v else endPx = v
                         }
                         set(down.position.y)

@@ -293,7 +293,7 @@ private fun PanelPreview(cfg: PanelConfig) {
             // Panel ghost.
             val pw = cfg.width * k
             val ph = cfg.height * k
-            val py = (cfg.handleY * size.height - ph / 2f).coerceIn(10.dp.toPx(), size.height - ph - 10.dp.toPx())
+            val py = (cfg.handleY * size.height - ph / 2f).coerceIn(10.dp.toPx(), maxOf(10.dp.toPx(), size.height - ph - 10.dp.toPx()))
             val px = if (right) size.width - pw - 4.dp.toPx() else 4.dp.toPx()
             drawRoundRect(
                 p.accent.copy(alpha = 0.5f), topLeft = Offset(px, py), size = Size(pw, ph),

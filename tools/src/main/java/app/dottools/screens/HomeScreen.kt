@@ -31,13 +31,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Text
+import android.content.ClipData
+import android.content.ClipboardManager
 import app.dottools.data.Accent
+import app.dottools.data.CrashLog
 import app.dottools.data.Settings
 import app.dottools.data.ToolId
 import app.dottools.sensors.Torch
@@ -48,6 +52,7 @@ import app.dottools.tools.one
 import app.dottools.tools.pad3
 import app.dottools.ui.Body
 import app.dottools.ui.Corner
+import app.dottools.ui.DotButton
 import app.dottools.ui.DotSwitch
 import app.dottools.ui.DotoFamily
 import app.dottools.ui.Haptics
@@ -70,6 +75,8 @@ fun HomeScreen(
     val panel by Settings.panel.collectAsState()
     val style by Settings.style.collectAsState()
     val view = LocalView.current
+    val context = LocalContext.current
+    val crash by CrashLog.report.collectAsState()
 
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
@@ -89,6 +96,32 @@ fun HomeScreen(
                 }
                 Spacer(Modifier.height(6.dp))
                 Body("Instruments in your pocket, and one swipe away from any app.", color = p.muted, size = 13.sp)
+            }
+        }
+        // Only if the app closed on its own last time: the reason, ready to copy.
+        if (crash != null) {
+            item(span = { GridItemSpan(2) }) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(Corner)
+                        .background(p.surface)
+                        .border(1.dp, p.accent, Corner)
+                        .padding(16.dp),
+                ) {
+                    Title("Dot Tools closed unexpectedly")
+                    Spacer(Modifier.height(6.dp))
+                    Body("Copy the report and paste it to whoever is fixing the app. It says what went wrong and nothing else.", color = p.muted, size = 13.sp)
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DotButton("Copy report", primary = true, icon = Icons.Copy) {
+                            context.getSystemService(ClipboardManager::class.java)
+                                ?.setPrimaryClip(ClipData.newPlainText("Dot Tools crash report", crash))
+                            CrashLog.clear(context)
+                        }
+                        DotButton("Dismiss") { CrashLog.clear(context) }
+                    }
+                }
             }
         }
         // Edge panel card.

@@ -323,10 +323,15 @@ fun PanelUi(state: PanelState, actions: PanelActions) {
             val grow = spring<Dp>(dampingRatio = 0.86f, stiffness = 420f)
             val h by animateDpAsState(if (tall) maxHeight else normalH, grow, label = "h")
             val y by animateDpAsState(if (tall) 0.dp else normalY, grow, label = "y")
-            val margin by animateDpAsState(if (tall) 0.dp else 10.dp, grow, label = "margin")
-            val edgeCorner by animateDpAsState(if (tall) 0.dp else 26.dp, grow, label = "corner")
-            val padTop by animateDpAsState(if (tall) safeTop else 0.dp, grow, label = "padTop")
-            val padBottom by animateDpAsState(if (tall) safeBottom else 0.dp, grow, label = "padBottom")
+            // Paddings and corners can't go below zero, so these settle without overshoot.
+            val settle = spring<Dp>(dampingRatio = 1f, stiffness = 420f)
+            val margin by animateDpAsState(if (tall) 0.dp else 10.dp, settle, label = "margin")
+            val edgeCornerRaw by animateDpAsState(if (tall) 0.dp else 26.dp, settle, label = "corner")
+            val padTopRaw by animateDpAsState(if (tall) safeTop else 0.dp, settle, label = "padTop")
+            val padBottomRaw by animateDpAsState(if (tall) safeBottom else 0.dp, settle, label = "padBottom")
+            val edgeCorner = edgeCornerRaw.coerceAtLeast(0.dp)
+            val padTop = padTopRaw.coerceAtLeast(0.dp)
+            val padBottom = padBottomRaw.coerceAtLeast(0.dp)
             val shape = if (right) {
                 RoundedCornerShape(topStart = 26.dp, bottomStart = 26.dp, topEnd = edgeCorner, bottomEnd = edgeCorner)
             } else {
