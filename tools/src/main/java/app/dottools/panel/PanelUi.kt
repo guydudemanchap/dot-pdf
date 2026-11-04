@@ -117,7 +117,6 @@ interface PanelActions {
     fun close()
     fun pick(tool: ToolId)
     fun toggleSwitcher()
-    fun toggleTall()
     fun openTool(tool: ToolId)
     fun openSettings()
     fun leave()
@@ -368,8 +367,8 @@ fun PanelUi(state: PanelState, actions: PanelActions) {
             ) {
                 AnimatedVisibility(
                     !tall,
-                    enter = expandVertically(grow.toIntSize()) + fadeIn(tween(200, delayMillis = 60)),
-                    exit = shrinkVertically(grow.toIntSize()) + fadeOut(tween(120)),
+                    enter = expandVertically(barSpec) + fadeIn(tween(200, delayMillis = 60)),
+                    exit = shrinkVertically(barSpec) + fadeOut(tween(120)),
                 ) {
                     Column {
                         TopBar(state, cfg.tools, actions)
@@ -381,15 +380,15 @@ fun PanelUi(state: PanelState, actions: PanelActions) {
                         PanelTool(t, right, actions)
                     }
                     FloatingSwitcher(tall, right, state, cfg.tools, actions)
-                    SwitcherOverlay(state, cfg.tools, cfg.tall, actions)
+                    SwitcherOverlay(state, cfg.tools, actions)
                 }
             }
         }
     }
 }
 
-private fun androidx.compose.animation.core.SpringSpec<Dp>.toIntSize() =
-    spring<androidx.compose.ui.unit.IntSize>(dampingRatio = dampingRatio, stiffness = stiffness)
+/** The top bar folds without overshoot, so its height never dips below zero. */
+private val barSpec = spring<androidx.compose.ui.unit.IntSize>(dampingRatio = 1f, stiffness = 420f)
 
 private fun clampDp(v: Dp, lo: Dp, hi: Dp): Dp = if (hi < lo) lo else v.coerceIn(lo, hi)
 
@@ -482,24 +481,24 @@ private fun BoxScope.FloatingSwitcher(visible: Boolean, right: Boolean, state: P
 }
 
 @Composable
-private fun SwitcherOverlay(state: PanelState, tools: List<ToolId>, tall: Set<ToolId>, actions: PanelActions) {
+private fun SwitcherOverlay(state: PanelState, tools: List<ToolId>, actions: PanelActions) {
     AnimatedVisibility(
         state.switcherOpen,
         enter = fadeIn(tween(160)) + slideInVertically(tween(220)) { -it / 12 },
         exit = fadeOut(tween(130)) + slideOutVertically(tween(160)) { -it / 12 },
     ) {
-        ToolGrid(state, tools, state.tool in tall, actions)
+        ToolGrid(state, tools, actions)
     }
 }
 
-private enum class Extra(val title: String) { FULL("Full"), APP("App"), EDIT("Edit") }
+private enum class Extra(val title: String) { APP("App"), EDIT("Edit") }
 
 /**
  * Drops over the tool, so choosing never pushes the tool around or takes room of its own.
- * Under the tools: make this tool full height, open it in the app, or edit the panel.
+ * Under the tools: open this one in the app, or edit the panel. How tall each tool is lives in settings.
  */
 @Composable
-private fun ToolGrid(state: PanelState, tools: List<ToolId>, isTall: Boolean, actions: PanelActions) {
+private fun ToolGrid(state: PanelState, tools: List<ToolId>, actions: PanelActions) {
     val p = LocalPalette.current
     Column(
         Modifier
@@ -522,13 +521,11 @@ private fun ToolGrid(state: PanelState, tools: List<ToolId>, isTall: Boolean, ac
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Extra.entries.forEach { e ->
                 val icon = when (e) {
-                    Extra.FULL -> Icons.Tall
                     Extra.APP -> Icons.OpenOut
                     Extra.EDIT -> Icons.Panel
                 }
-                Tile(icon, e.title, selected = e == Extra.FULL && isTall, modifier = Modifier.weight(1f), quiet = true) {
+                Tile(icon, e.title, selected = false, modifier = Modifier.weight(1f), quiet = true) {
                     when (e) {
-                        Extra.FULL -> actions.toggleTall()
                         Extra.APP -> actions.openTool(state.tool)
                         Extra.EDIT -> actions.openSettings()
                     }

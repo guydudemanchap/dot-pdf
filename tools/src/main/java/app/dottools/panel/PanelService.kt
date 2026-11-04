@@ -474,13 +474,6 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
             Settings.updatePanel { it.copy(lastTool = tool) }
         }
 
-        override fun toggleTall() {
-            val tool = state.tool
-            state.switcherOpen = false
-            feel(Touch.DETENT)
-            Settings.updatePanel { c -> c.copy(tall = if (tool in c.tall) c.tall - tool else c.tall + tool) }
-        }
-
         override fun toggleSwitcher() {
             state.switcherOpen = !state.switcherOpen
             feel(Touch.TICK)

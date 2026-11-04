@@ -235,7 +235,7 @@ private fun Control(title: String, value: String? = null, content: @Composable (
     }
 }
 
-/** Full height for this tool in the panel. Also switchable from the panel's own tool list. */
+/** Full height for this tool in the panel: it runs the whole height of the screen, flush with the edge. */
 @Composable
 private fun FullChip(on: Boolean, title: String, onClick: () -> Unit) {
     val p = LocalPalette.current

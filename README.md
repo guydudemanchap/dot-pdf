@@ -47,7 +47,7 @@ Install it the same way: tap the newest `DotTools-<number>.apk` on the Releases 
 - A short column of dots on the edge. It rests translucent and wakes when you touch it.
 - Pull it and the panel follows your finger, then springs open or shut. Tap opens it too; tap outside, swipe it back, or use Back to close.
 - One tool at a time. The button at the top picks which: tap it for the list, or swipe along it to step through tools.
-- Any tool can be set to Full: it then takes the whole height of the screen, flush with the edge, and the top bar folds into a small switcher in the corner. The scale is Full by default.
+- In Edge panel settings, any tool can be set to Full: it then takes the whole height of the screen, flush with the edge, and the top bar folds into a small switcher in the corner. The scale is Full by default.
 - Hold the handle to toggle the torch without opening anything.
 - Everything is set in the app and changes the live handle as you go: side, position, length, thickness, resting visibility, panel width and height, which tools and in what order.
 - The handle stays inside Android's 200 dp gesture allowance, so Back still works on the rest of that edge.
