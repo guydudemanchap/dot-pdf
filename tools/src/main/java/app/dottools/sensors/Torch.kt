@@ -6,6 +6,9 @@ import android.hardware.camera2.CameraManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import app.dottools.core.Signal
+import app.dottools.core.Step
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -19,7 +22,14 @@ import kotlinx.coroutines.launch
 object Torch {
     val on = MutableStateFlow(false)
     val level = MutableStateFlow(1)
+    /** True while any signal (SOS, Morse, beacon…) is flashing. */
     val sos = MutableStateFlow(false)
+
+    /** What's flashing right now, or null. */
+    val signal = MutableStateFlow<String?>(null)
+
+    /** Which character of a Morse message is being sent, or −1. */
+    val position = MutableStateFlow(-1)
     var maxLevel = 1
         private set
     var available = false
@@ -28,9 +38,11 @@ object Torch {
     private var manager: CameraManager? = null
     private var cameraId: String? = null
     private var sosJob: Job? = null
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val timing = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var appContext: Context? = null
 
     fun init(context: Context) {
+        appContext = context.applicationContext
         val m = context.getSystemService(CameraManager::class.java) ?: return
         manager = m
         try {
@@ -89,31 +101,57 @@ object Torch {
         if (on.value) apply(true)
     }
 
-    fun startSos() {
-        sosJob?.cancel()
+    /** Plays the international SOS. */
+    fun startSos() = play("SOS", Signal.SOS.steps(), repeat = true)
+
+    /**
+     * Flashes a sequence of on/off steps. Timing runs off its own clock (not the screen), stays
+     * exact over long repeats, and keeps going with the screen off thanks to [SignalService].
+     */
+    fun play(name: String, steps: List<Step>, repeat: Boolean) {
+        stopSignal()
+        if (steps.isEmpty() || cameraId == null) return
+        signal.value = name
+        position.value = -1
         sos.value = true
-        sosJob = scope.launch {
-            val dot = 180L
-            val dash = 540L
-            val marks = listOf(dot, dot, dot, dash, dash, dash, dot, dot, dot)
-            while (isActive) {
-                marks.forEachIndexed { i, len ->
-                    apply(true)
-                    delay(len)
-                    apply(false)
-                    delay(if (i == 2 || i == 5) 540L else 180L)
+        appContext?.let { SignalService.start(it) }
+        sosJob = timing.launch {
+            val me = coroutineContext[Job]
+            var target = SystemClock.elapsedRealtime()
+            try {
+                do {
+                    for (st in steps) {
+                        if (!isActive) break
+                        apply(st.on)
+                        position.value = st.charIndex
+                        target += st.ms
+                        val wait = target - SystemClock.elapsedRealtime()
+                        if (wait > 0) delay(wait)
+                    }
+                } while (repeat && isActive)
+            } finally {
+                // A newer signal may already own the light; only switch it off if it's still ours.
+                if (sosJob == null || sosJob === me) apply(false)
+                if (isActive) {
+                    // Finished on its own (a single Morse message): tidy up.
+                    signal.value = null
+                    position.value = -1
+                    sos.value = false
                 }
-                delay(1260L)
             }
         }
     }
 
-    fun stopSos() {
+    fun stopSignal() {
         sosJob?.cancel()
         sosJob = null
         if (sos.value) {
             sos.value = false
+            signal.value = null
+            position.value = -1
             apply(false)
         }
     }
+
+    fun stopSos() = stopSignal()
 }

@@ -88,6 +88,13 @@ wait_closed() {
 }
 PANEL_FAIL=0
 
+log "torch: the Morse card scrolled into view"
+open_tool TORCH
+sleep 2
+adb shell input swipe $((W / 2)) $((H * 3 / 4)) $((W / 2)) $((H / 5)) 400
+sleep 1.5
+shot app-TORCH-morse
+
 log "edge panel"
 qa --es panel on
 adb shell am start -W -n "$PKG/.MainActivity" >/dev/null

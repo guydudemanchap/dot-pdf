@@ -1,6 +1,51 @@
 package app.dottools.tools
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.IntOffset
+import app.dottools.core.Morse
+import app.dottools.core.Signal
+import app.dottools.ui.Card
+import app.dottools.ui.DotSwitch
+import app.dottools.ui.GeistFamily
+import app.dottools.ui.Hairline
+import app.dottools.ui.Segmented
+import app.dottools.ui.SettingRow
+import app.dottools.ui.numStyle
+import kotlinx.coroutines.launch
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -51,6 +96,11 @@ fun TorchTool(env: ToolEnv) {
     val on by Torch.on.collectAsState()
     val level by Torch.level.collectAsState()
     val sos by Torch.sos.collectAsState()
+
+    if (!env.compact) {
+        TorchFull()
+        return
+    }
 
     if (!Torch.available) {
         Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -128,5 +178,264 @@ fun TorchTool(env: ToolEnv) {
             primary = sos,
             touch = Touch.PRESS,
         ) { if (sos) Torch.stopSos() else Torch.startSos() }
+    }
+}
+
+
+private const val MORSE = "Morse message"
+
+/** The full torch: power, brightness, a slide-to-start SOS, other emergency signals, and Morse. */
+@Composable
+private fun TorchFull() {
+    val p = LocalPalette.current
+    val view = LocalView.current
+    val on by Torch.on.collectAsState()
+    val level by Torch.level.collectAsState()
+    val signal by Torch.signal.collectAsState()
+    val pos by Torch.position.collectAsState()
+    val lit = on || signal != null
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(horizontal = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Spacer(Modifier.height(4.dp))
+        if (!Torch.available) {
+            Body("This phone isn't letting apps use the flash right now. Close the camera if it's open.", Modifier.fillMaxWidth(), color = p.accent, size = 14.sp)
+        }
+        PowerButton(lit, Modifier.widthIn(max = 210.dp).fillMaxWidth()) {
+            Haptics.play(view, if (lit) Touch.CLICK else Touch.CONFIRM)
+            if (signal != null) Torch.stopSignal() else Torch.toggle()
+        }
+        Label(
+            when {
+                signal != null -> "${signal!!.uppercase()} · TAP TO STOP"
+                on -> "ON"
+                else -> "OFF"
+            },
+            color = if (lit) p.accent else p.muted, size = 13.sp,
+        )
+        if (Torch.maxLevel > 1) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Label("BRIGHTNESS · $level OF ${Torch.maxLevel}")
+                val steps = (Torch.maxLevel - 1).coerceAtLeast(1)
+                DotSlider((level - 1f) / steps, { f -> Torch.setLevel(1 + (f * steps).roundToInt()) }, steps = steps, description = "Torch brightness")
+            }
+        }
+
+        Label("EMERGENCY", Modifier.fillMaxWidth().padding(top = 8.dp))
+        SlideForSos(active = signal == Signal.SOS.title, onActivate = { Torch.startSos() }, onStop = { Torch.stopSignal() })
+        val others = listOf(Signal.ALPINE, Signal.BEACON, Signal.STROBE, Signal.HELP, Signal.OK)
+        others.chunked(3).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { sig ->
+                    val active = signal == sig.title
+                    PressKey(Modifier.weight(1f), if (active) "Stop ${sig.title}" else "Flash ${sig.title}", height = 48.dp, filled = active, onClick = {
+                        if (Torch.signal.value == sig.title) Torch.stopSignal() else Torch.play(sig.title, sig.steps(), repeat = true)
+                    }) { Label(sig.title, color = if (active) p.onAccent else p.fg, size = 10.sp) }
+                }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+        val current = Signal.entries.firstOrNull { it.title == signal }
+        Body(
+            current?.note ?: "Every signal repeats until you stop it, with the screen off too. Stop it here or from the notification.",
+            Modifier.fillMaxWidth(), color = p.muted, size = 13.sp,
+        )
+
+        Label("MORSE", Modifier.fillMaxWidth().padding(top = 8.dp))
+        MorseCard(sending = signal == MORSE, pos = pos)
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun PowerButton(lit: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    val s = LocalStyle.current
+    val glow by animateColorAsState(if (lit) p.accent else p.raise, label = "glow")
+    val press by animateFloatAsState(if (lit) 1f else 0.94f, spring(dampingRatio = 0.5f, stiffness = 500f), label = "press")
+    val ringColor = if (lit) p.accent else p.dim
+    Box(
+        modifier.aspectRatio(1f).scale(press).clip(CircleShape).toggleable(value = lit, role = Role.Switch) { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val c = center
+            val r = size.minDimension / 2f
+            drawCircle(glow.copy(alpha = if (lit) 0.18f else 1f), r * 0.86f, c)
+            for (i in 0 until 48) {
+                val a = Math.toRadians(i * 7.5 - 90)
+                val pt = Offset(c.x + r * 0.95f * cos(a).toFloat(), c.y + r * 0.95f * sin(a).toFloat())
+                if (s.rings == Rings.DOTS) {
+                    drawCircle(ringColor, r * 0.018f, pt)
+                } else {
+                    val inner = Offset(c.x + r * 0.9f * cos(a).toFloat(), c.y + r * 0.9f * sin(a).toFloat())
+                    drawLine(ringColor, inner, pt, strokeWidth = r * 0.012f)
+                }
+            }
+            drawCircle(if (lit) p.accent else p.surface, r * 0.62f, c)
+        }
+        Icon(Icons.Power, if (lit) "Turn torch off" else "Turn torch on", tint = if (lit) p.onAccent else p.fg, modifier = Modifier.size(44.dp))
+    }
+}
+
+/**
+ * SOS starts only when you drag the knob all the way across, so it can't go off in a pocket.
+ * Each dot you pass ticks; reaching the end clicks and the signal starts. Tap to stop.
+ */
+@Composable
+private fun SlideForSos(active: Boolean, onActivate: () -> Unit, onStop: () -> Unit) {
+    val p = LocalPalette.current
+    val view = LocalView.current
+    val scope = rememberCoroutineScope()
+    val knob = remember { Animatable(if (active) 1f else 0f) }
+    LaunchedEffect(active) { knob.animateTo(if (active) 1f else 0f, spring(dampingRatio = 0.8f, stiffness = 500f)) }
+    val shape = RoundedCornerShape(32.dp)
+    val marks = 12
+    BoxWithConstraints(
+        Modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .clip(shape)
+            .background(p.surface)
+            .border(1.dp, if (active) p.accent else p.line, shape)
+            .semantics { contentDescription = if (active) "SOS is flashing. Tap to stop." else "Slide right to start SOS" }
+            .pointerInput(active) {
+                if (active) {
+                    detectTapGestures {
+                        Haptics.play(view, Touch.DETENT)
+                        onStop()
+                    }
+                    return@pointerInput
+                }
+                val knobPx = 56.dp.toPx()
+                val pad = 4.dp.toPx()
+                val travel = (size.width - knobPx - 2 * pad).coerceAtLeast(1f)
+                var at = 0f
+                var lastMark = 0
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        at = knob.value
+                        lastMark = (at * marks).toInt()
+                        Haptics.play(view, Touch.TICK)
+                    },
+                    onDragEnd = {
+                        if (at >= 0.92f) {
+                            Haptics.play(view, Touch.CONFIRM)
+                            scope.launch { knob.animateTo(1f) }
+                            onActivate()
+                        } else {
+                            scope.launch { knob.animateTo(0f, spring(dampingRatio = 0.7f, stiffness = 600f)) }
+                        }
+                    },
+                    onDragCancel = { scope.launch { knob.animateTo(0f) } },
+                ) { change, dx ->
+                    change.consume()
+                    at = (at + dx / travel).coerceIn(0f, 1f)
+                    scope.launch { knob.snapTo(at) }
+                    val mark = (at * marks).toInt()
+                    if (mark != lastMark) {
+                        lastMark = mark
+                        Haptics.play(view, if (mark == marks) Touch.DETENT else Touch.TICK)
+                    }
+                }
+            },
+    ) {
+        val knobSize = 56.dp
+        val travel = maxWidth - knobSize - 8.dp
+        Canvas(Modifier.fillMaxSize()) {
+            val pad = 4.dp.toPx()
+            val k = knob.value
+            val fillW = pad + 56.dp.toPx() + (size.width - 56.dp.toPx() - 2 * pad) * k
+            drawRoundRect(p.accent.copy(alpha = 0.10f + 0.12f * k), size = androidx.compose.ui.geometry.Size(fillW, size.height), cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2))
+            val left = pad + 56.dp.toPx() + 10.dp.toPx()
+            val right = size.width - pad - 12.dp.toPx()
+            for (i in 0 until marks) {
+                val x = left + (right - left) * i / (marks - 1)
+                val passed = x < fillW
+                drawCircle(if (passed) p.accent else p.dim, if (i == marks - 1) 3.dp.toPx() else 2.dp.toPx(), Offset(x, size.height / 2))
+            }
+        }
+        Label(
+            if (active) "SENDING SOS · TAP TO STOP" else "SLIDE FOR SOS",
+            Modifier.align(Alignment.Center).padding(start = 40.dp),
+            color = if (active) p.accent else p.muted,
+        )
+        Box(
+            Modifier
+                .padding(4.dp)
+                .offset { IntOffset((travel.toPx() * knob.value).roundToInt(), 0) }
+                .size(knobSize)
+                .clip(CircleShape)
+                .background(if (active || knob.value > 0.92f) p.accent else p.raise)
+                .border(1.dp, if (active) p.accent else p.line, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("SOS", style = numStyle(14.sp, if (active || knob.value > 0.92f) p.onAccent else p.fg))
+        }
+    }
+}
+
+/** Type in English; it becomes light. The letter being sent lights up as it goes. */
+@Composable
+private fun MorseCard(sending: Boolean, pos: Int) {
+    val p = LocalPalette.current
+    var message by rememberSaveable { mutableStateOf("") }
+    var wpm by rememberSaveable { mutableIntStateOf(8) }
+    var loop by rememberSaveable { mutableStateOf(false) }
+    val text = Morse.normalize(message)
+    val skipped = message.isNotBlank() && message.uppercase().count { !it.isWhitespace() } > text.count { it != ' ' }
+    val list = rememberLazyListState()
+    LaunchedEffect(pos, sending) { if (sending && pos >= 0) list.animateScrollToItem(maxOf(0, pos - 2)) }
+
+    Card {
+        BasicTextField(
+            value = message,
+            onValueChange = { message = it.take(120) },
+            modifier = Modifier.fillMaxWidth(),
+            textStyle = TextStyle(fontFamily = GeistFamily, fontSize = 18.sp, color = p.fg),
+            cursorBrush = SolidColor(p.accent),
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, imeAction = ImeAction.Done),
+            maxLines = 3,
+            decorationBox = { inner ->
+                Box(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                    if (message.isEmpty()) Body("Type a message", color = p.muted, size = 18.sp)
+                    inner()
+                }
+            },
+        )
+        Hairline(Modifier.padding(vertical = 10.dp))
+        if (text.isEmpty()) {
+            Label("THE CODE APPEARS HERE AS YOU TYPE")
+        } else {
+            LazyRow(state = list, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                itemsIndexed(text.toList()) { i, c ->
+                    val now = sending && i == pos
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(if (c == ' ') "/" else c.toString(), style = numStyle(20.sp, if (now) p.accent else if (c == ' ') p.dim else p.fg))
+                        Label(
+                            (Morse.code(c) ?: " ").replace('.', '·').replace('-', '–'),
+                            color = if (now) p.accent else p.muted, size = 12.sp,
+                        )
+                    }
+                }
+            }
+        }
+        if (skipped) Label("SOME CHARACTERS CAN'T BE SENT AND ARE SKIPPED", Modifier.padding(top = 8.dp), color = p.accent, size = 9.sp)
+        Spacer(Modifier.height(14.dp))
+        Segmented(listOf(5 to "Slow", 8 to "Normal", 12 to "Fast"), wpm, Modifier.fillMaxWidth()) { wpm = it }
+        SettingRow("Repeat until stopped") { DotSwitch(loop, "Repeat until stopped") { loop = it } }
+        Spacer(Modifier.height(6.dp))
+        DotButton(
+            if (sending) "Stop" else "Flash message",
+            Modifier.fillMaxWidth(),
+            primary = !sending,
+            enabled = sending || text.isNotEmpty(),
+            touch = if (sending) Touch.DETENT else Touch.CONFIRM,
+        ) {
+            if (sending) Torch.stopSignal() else Torch.play(MORSE, Morse.timeline(message, Morse.unitMs(wpm)), repeat = loop)
+        }
     }
 }
