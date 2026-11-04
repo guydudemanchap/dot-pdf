@@ -214,7 +214,12 @@ fun HandleUi(state: PanelState, actions: PanelActions) {
                                 tracker.addPointerInputChange(c)
                                 if (!c.pressed) {
                                     when {
-                                        dragging -> actions.release(tracker.calculateVelocity().x * inward)
+                                        dragging -> {
+                                            // Count where the finger actually lifted, then how fast it was going.
+                                            val dxEnd = (c.position.x - down.position.x) * inward
+                                            actions.drag(dxEnd)
+                                            actions.release(flingSpeed(tracker.calculateVelocity().x * inward, dxEnd, c.uptimeMillis - down.uptimeMillis))
+                                        }
                                         !held && !wandered -> actions.tap()
                                     }
                                     break
@@ -300,7 +305,11 @@ fun PanelUi(state: PanelState, actions: PanelActions) {
                             tracker.addPointerInputChange(c)
                             if (!c.pressed) {
                                 when {
-                                    dragging -> actions.panelRelease(tracker.calculateVelocity().x * outward)
+                                    dragging -> {
+                                        val dxEnd = (c.position.x - down.position.x) * outward
+                                        actions.panelDrag(dxEnd)
+                                        actions.panelRelease(flingSpeed(tracker.calculateVelocity().x * outward, dxEnd, c.uptimeMillis - down.uptimeMillis))
+                                    }
                                     !inCard && !gaveUp -> actions.close()
                                 }
                                 break
@@ -408,6 +417,15 @@ fun PanelUi(state: PanelState, actions: PanelActions) {
 private val barSpec = spring<androidx.compose.ui.unit.IntSize>(dampingRatio = 1f, stiffness = 420f)
 
 private fun clampDp(v: Dp, lo: Dp, hi: Dp): Dp = if (hi < lo) lo else v.coerceIn(lo, hi)
+
+/**
+ * The speed of a swipe in px/s. If touch samples arrived bunched together (a busy frame), the
+ * tracker can read zero for a real flick; then a quick swipe's average speed stands in for it.
+ */
+private fun flingSpeed(tracked: Float, distance: Float, durationMs: Long): Float {
+    if (abs(tracked) > 50f || durationMs <= 0L || durationMs > 350L) return tracked
+    return distance / durationMs * 1000f
+}
 
 /** Swipe along a switcher to step through your tools, one detent per tool. */
 private fun Modifier.stepThrough(state: PanelState, tools: List<ToolId>, actions: PanelActions): Modifier =

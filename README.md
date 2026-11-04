@@ -41,6 +41,11 @@ Install it the same way: tap the newest `DotTools-<number>.apk` on the Releases 
 - **Light:** lux with advice for reading, work and photos.
 - **Torch:** brightness levels where the phone supports them, and SOS.
 - **Counter:** tap to count, hold to reset (no "are you sure?").
+- **Tuner:** chromatic, guitar, bass or ukulele. YIN pitch detection, accurate to well under a cent; the centre lights and clicks when you're within 3 cents. Adjustable A4.
+- **Metronome:** turn the ring to set 20–300 BPM (a click per beat), tap the middle to start. Clicks are placed on exact audio frames, so it never drifts; the beat light and optional vibration follow the speaker's own clock. Tap tempo, beats per bar, subdivisions, keeps playing with the screen off. The edge handle pulses with the beat.
+- **Timer:** turn the ring for minutes or seconds, or pick a preset. Rings through an exact alarm even with Dot Tools closed; +1 min from the notification.
+- **Stopwatch:** laps with fastest and slowest marked; keeps time while the app is closed and across a restart.
+- **Converter:** type once, see every unit at once. Length, area (with West Bengal bigha, katha, chhatak and decimal), weight (with tola and quintal), volume, temperature, speed, and lakh and crore.
 
 ## Edge panel
 
@@ -51,6 +56,10 @@ Install it the same way: tap the newest `DotTools-<number>.apk` on the Releases 
 - Hold the handle to toggle the torch without opening anything.
 - Everything is set in the app and changes the live handle as you go: side, position, length, thickness, resting visibility, panel width and height, which tools and in what order.
 - The handle stays inside Android's 200 dp gesture allowance, so Back still works on the rest of that edge.
+
+## Testing
+
+Every push runs the maths tests (pitch detection, unit tables, metronome timing) and an emulator check that opens every screen, drives the edge panel (swipe, Back, tap outside, fast switching between full-height and normal tools), fires 5,000 random taps, and fails on any crash or freeze. Screenshots land on the `qa` branch.
 
 ## Style
 

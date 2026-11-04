@@ -198,7 +198,13 @@ private fun Centre(s: CountdownTimer.State, left: Long, unit: DialUnit, short: B
                 Phase.PAUSED -> "PAUSED"
                 Phase.RINGING -> "TIME'S UP"
             }
-            Label(note, color = if (s.phase == Phase.RINGING) p.accent else p.muted, size = small)
+            if (s.phase == Phase.IDLE && !short) {
+                // Two short lines fit a small dial; one long line would be cut off.
+                Label(if (unit == DialUnit.MIN) "TURN FOR MINUTES" else "TURN FOR SECONDS", color = p.muted, size = small)
+                Label(if (unit == DialUnit.MIN) "TAP FOR SECONDS" else "TAP FOR MINUTES", color = p.dim, size = small)
+            } else {
+                Label(note, color = if (s.phase == Phase.RINGING) p.accent else p.muted, size = small)
+            }
         }
     }
 }
