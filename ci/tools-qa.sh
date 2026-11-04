@@ -66,21 +66,50 @@ qa --es timer cancel
 sleep 1
 shot app-TIMER-after
 
+panel_up() { adb shell dumpsys window windows 2>/dev/null | grep -q "Dot Tools panel"; }
+# Waits for the panel window; prints how long it took. Fails after 15 s.
+wait_panel() {
+  local t0=$(date +%s%N)
+  for i in $(seq 1 60); do
+    if panel_up; then
+      echo "   panel window up after $(( ($(date +%s%N) - t0) / 1000000 )) ms"
+      sleep 1.4
+      return 0
+    fi
+    sleep 0.25
+  done
+  echo "!! the panel window never appeared"
+  PANEL_FAIL=1
+  return 1
+}
+wait_closed() {
+  for i in $(seq 1 40); do panel_up || return 0; sleep 0.25; done
+  return 1
+}
+PANEL_FAIL=0
+
 log "edge panel"
 qa --es panel on
 adb shell am start -W -n "$PKG/.MainActivity" >/dev/null
 sleep 2.5
 adb shell input keyevent KEYCODE_HOME
-sleep 2.5
+sleep 3
 shot panel-00-handle
 HY=$((H * 42 / 100))
-# A real swipe in from the right edge.
+
+log "a real swipe in from the right edge (first open)"
 adb shell input swipe $((W - 2)) "$HY" $((W / 3)) "$HY" 280
-sleep 2
+if wait_panel; then
+  sleep 1.5
+  if panel_up; then echo "   swipe: the panel opened and stayed open"; else echo "!! swipe: the panel opened, then closed by itself"; PANEL_FAIL=1; fi
+fi
 shot panel-01-swiped
+panel_up || { qa --es open 1; wait_panel; }
+
+log "every tool in the panel"
 for t in COMPASS RULER TIMER CONVERTER METRONOME TUNER STOPWATCH LEVEL TORCH GPS LIGHT COUNTER SOUND; do
   qa --es tool "$t"
-  sleep 1.6
+  sleep 2.4
   shot "panel-$t"
 done
 
@@ -95,31 +124,35 @@ for i in 1 2 3 4 5 6 7 8; do
   qa --es tool TIMER
   sleep 0.15
 done
-sleep 1
+sleep 2
 shot panel-02-after-switching
+panel_up && echo "   still open after fast switching" || { echo "!! the panel closed during fast switching"; PANEL_FAIL=1; }
 
-log "metronome running behind the panel"
+log "Back closes the panel"
+adb shell input keyevent KEYCODE_BACK
+if wait_closed; then echo "   Back closed it"; else echo "!! Back did not close the panel"; PANEL_FAIL=1; fi
+shot panel-03-after-back
+
+log "a second swipe (warm)"
+adb shell input swipe $((W - 2)) "$HY" $((W / 3)) "$HY" 220
+wait_panel
+shot panel-04-second-swipe
+
+log "a tap outside closes it"
+adb shell input tap $((W / 12)) $((H / 2))
+if wait_closed; then echo "   tap outside closed it"; else echo "!! a tap outside did not close the panel"; PANEL_FAIL=1; fi
+
+log "metronome beating on the handle"
 qa --es tool METRONOME
 qa --es metronome on
 sleep 1.5
-qa --es close 1
-sleep 1.2
-shot panel-03-closed-beating
+shot panel-05-handle-beating
 qa --es metronome off
 
-log "Back closes the panel"
-qa --es open 1
-sleep 1.5
-adb shell input keyevent KEYCODE_BACK
-sleep 1.5
-shot panel-04-after-back
-
 log "random taps inside the open panel"
-qa --es open 1
-sleep 1.5
 for t in RULER TIMER CONVERTER STOPWATCH METRONOME COUNTER; do
   qa --es tool "$t"
-  sleep 0.8
+  panel_up || { qa --es open 1; wait_panel; }
   for i in $(seq 1 25); do
     X=$((W * 30 / 100 + RANDOM % (W * 68 / 100)))
     Y=$((H * 8 / 100 + RANDOM % (H * 84 / 100)))
@@ -131,11 +164,9 @@ for t in RULER TIMER CONVERTER STOPWATCH METRONOME COUNTER; do
   done
   # Anything the taps started (a share sheet, settings), come back home.
   adb shell input keyevent KEYCODE_HOME
-  sleep 0.5
-  qa --es open 1
-  sleep 0.8
+  sleep 0.6
 done
-shot panel-05-after-fuzz
+shot panel-06-after-fuzz
 qa --es metronome off
 qa --es timer cancel
 
@@ -170,6 +201,12 @@ if grep -q "// CRASH: $PKG" "$OUT/monkey.txt"; then
   grep -A 30 "// CRASH" "$OUT/monkey.txt" | head -80
   PROBLEMS=1
 fi
+if [ "$PANEL_FAIL" = "1" ]; then
+  echo "!! The edge panel didn't behave (see above). Its decisions:"
+  grep "DotPanel" "$OUT/logcat.txt" | tail -40
+  PROBLEMS=1
+fi
+grep "DotPanel" "$OUT/logcat.txt" > "$OUT/panel-decisions.txt" || true
 if [ -s "$OUT/last_crash.txt" ]; then
   echo "!! In-app crash report:"
   head -60 "$OUT/last_crash.txt"

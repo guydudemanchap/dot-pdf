@@ -144,7 +144,7 @@ fun TimerTool(env: ToolEnv) {
                 contentAlignment = Alignment.Center,
             ) {
                 TimerRing(s, left, unit, Modifier.fillMaxSize())
-                Centre(s, left, unit)
+                Centre(s, left, unit, short = !compact)
             }
 
             Controls(s, compact, ::start)
@@ -166,7 +166,7 @@ fun TimerTool(env: ToolEnv) {
 }
 
 @Composable
-private fun Centre(s: CountdownTimer.State, left: Long, unit: DialUnit) {
+private fun Centre(s: CountdownTimer.State, left: Long, unit: DialUnit, short: Boolean) {
     val p = LocalPalette.current
     val blink = rememberInfiniteTransition(label = "blink")
     val a by blink.animateFloat(1f, 0.35f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "a")
@@ -189,7 +189,11 @@ private fun Centre(s: CountdownTimer.State, left: Long, unit: DialUnit) {
             Text(text, style = numStyle(big, color))
             Spacer(Modifier.height(4.dp))
             val note = when (s.phase) {
-                Phase.IDLE -> if (unit == DialUnit.MIN) "TURN FOR MINUTES · TAP FOR SECONDS" else "TURN FOR SECONDS · TAP FOR MINUTES"
+                Phase.IDLE -> when {
+                    short -> "TURN THE RING"
+                    unit == DialUnit.MIN -> "TURN FOR MINUTES · TAP FOR SECONDS"
+                    else -> "TURN FOR SECONDS · TAP FOR MINUTES"
+                }
                 Phase.RUNNING -> "ENDS AT ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(s.endAt)).uppercase()}"
                 Phase.PAUSED -> "PAUSED"
                 Phase.RINGING -> "TIME'S UP"

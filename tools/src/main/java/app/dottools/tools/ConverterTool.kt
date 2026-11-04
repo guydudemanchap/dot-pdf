@@ -75,7 +75,7 @@ fun ConverterTool(env: ToolEnv) {
     val units by Settings.converterUnits.collectAsState()
     val entries by Settings.converterEntries.collectAsState()
     val from = Units.byId(units[quantity])?.takeIf { it.quantity == quantity } ?: Units.default(quantity)
-    val entry = Entry(entries[quantity] ?: "0")
+    val entry = Entry(entries[quantity] ?: "1")
     val indian = quantity == Quantity.NUMBER
     var note by remember { mutableStateOf<String?>(null) }
     var noteKey by remember { mutableIntStateOf(0) }
@@ -179,10 +179,10 @@ private fun CopiedNote(note: String?, modifier: Modifier) {
 
 private fun fit(length: Int, compact: Boolean): TextUnit {
     val s = when {
-        length <= 6 -> 48f
-        length <= 9 -> 40f
-        length <= 12 -> 32f
-        else -> 26f
+        length <= 6 -> 60f
+        length <= 9 -> 48f
+        length <= 12 -> 38f
+        else -> 30f
     }
     return (if (compact) s * 0.78f else s).sp
 }

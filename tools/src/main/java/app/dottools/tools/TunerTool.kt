@@ -222,7 +222,16 @@ private fun NoteName(note: Note?, size: TextUnit, inTune: Boolean) {
     val p = LocalPalette.current
     val color by animateColorAsState(if (inTune) p.accent else if (note == null) p.dim else p.fg, tween(160), label = "note")
     Row(Modifier.semantics { contentDescription = note?.let { "${it.name}${it.octave}" } ?: "No note" }) {
-        Text(note?.name?.take(1) ?: "—", style = numStyle(size, color))
+        Text(
+            note?.name?.take(1) ?: "—",
+            style = numStyle(size, color).copy(
+                lineHeight = size,
+                lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
+                    androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
+                    androidx.compose.ui.text.style.LineHeightStyle.Trim.Both,
+                ),
+            ),
+        )
         Column(Modifier.padding(start = 4.dp, top = (size.value * 0.08f).dp), verticalArrangement = Arrangement.SpaceBetween) {
             Text(if (note != null && note.name.length > 1) "#" else " ", style = numStyle(size * 0.38f, color))
             Text(note?.octave?.toString() ?: " ", style = numStyle(size * 0.3f, if (note == null) p.dim else p.muted))
@@ -248,7 +257,7 @@ private fun TuneMeter(cents: Float, live: Float, inTune: Boolean, modifier: Modi
         val radius = minOf(size.width * 0.46f, size.height * 0.92f)
         val steps = 20
         val pos = cents.coerceIn(-50f, 50f) / 50f * sweep
-        val base = 2.dp.toPx()
+        val base = 2.4.dp.toPx()
         for (i in 0..steps) {
             val c = -50f + i * 5f
             val deg = c / 50f * sweep

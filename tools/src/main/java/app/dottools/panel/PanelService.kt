@@ -17,6 +17,7 @@ import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.util.DisplayMetrics
+import android.util.Log
 import android.view.Display
 import android.view.Gravity
 import android.view.KeyEvent
@@ -140,6 +141,7 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         landscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+        Log.i(TAG, "configuration changed")
         closeNow()
         apply(Settings.panel.value)
     }
@@ -310,7 +312,10 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
 
     private fun ensurePanel(): Boolean {
         if (panel != null) return true
-        val root = BackFrame(windowContext) { settle(0f) }
+        val root = BackFrame(windowContext) {
+            Log.i(TAG, "closed by Back")
+            settle(0f)
+        }
         prepare(root)
         val compose = ComposeView(windowContext)
         compose.setContent { PanelUi(state, actions) }
@@ -364,6 +369,7 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
     }
 
     private fun closeNow() {
+        if (panel != null) Log.i(TAG, "closed at once")
         anim?.cancel()
         state.progress.floatValue = 0f
         removePanel()
@@ -413,6 +419,7 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
 
         override fun tap() {
             if (!ensurePanel()) return
+            Log.i(TAG, "opened by a tap")
             feel(Touch.DETENT)
             settle(1f, 2f)
         }
@@ -436,6 +443,7 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
                 vp < -FLING -> false
                 else -> state.progress.floatValue > OPEN_AT
             }
+            Log.i(TAG, "handle released: speed $vp, pulled ${state.progress.floatValue}, ${if (open) "open" else "close"}")
             settle(if (open) 1f else 0f, vp)
         }
 
@@ -463,10 +471,14 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
                 else -> state.progress.floatValue > 0.6f
             }
             if (!open) feel(Touch.TICK)
+            Log.i(TAG, "panel released: speed $vp, at ${state.progress.floatValue}, ${if (open) "stay" else "close"}")
             settle(if (open) 1f else 0f, vp)
         }
 
-        override fun close() = settle(0f)
+        override fun close() {
+            Log.i(TAG, "closed by a tap outside or the app")
+            settle(0f)
+        }
 
         override fun pick(tool: ToolId) {
             state.switcherOpen = false
@@ -502,6 +514,7 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
             if (s != null) s.actions.pick(tool) else Settings.updatePanel { it.copy(lastTool = tool) }
         }
 
+        private const val TAG = "DotPanel"
         private const val CHANNEL = "panel"
         private const val NOTE_ID = 7
         private const val HANDLE_WIDTH_DP = 28

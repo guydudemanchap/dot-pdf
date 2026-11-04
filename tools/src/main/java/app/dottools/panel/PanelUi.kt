@@ -69,6 +69,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -190,7 +191,7 @@ fun HandleUi(state: PanelState, actions: PanelActions) {
                         down.consume()
                         actions.handleDown(down.position.y)
                         val tracker = VelocityTracker()
-                        tracker.addPosition(down.uptimeMillis, down.position)
+                        tracker.addPointerInputChange(down)
                         val slop = viewConfiguration.touchSlop * 0.5f
                         val longMs = viewConfiguration.longPressTimeoutMillis
                         var dragging = false
@@ -210,7 +211,7 @@ fun HandleUi(state: PanelState, actions: PanelActions) {
                                     continue
                                 }
                                 val c = event.changes.firstOrNull { it.id == down.id } ?: break
-                                tracker.addPosition(c.uptimeMillis, c.position)
+                                tracker.addPointerInputChange(c)
                                 if (!c.pressed) {
                                     when {
                                         dragging -> actions.release(tracker.calculateVelocity().x * inward)
@@ -289,14 +290,14 @@ fun PanelUi(state: PanelState, actions: PanelActions) {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val inCard = card.contains(down.position)
                         val tracker = VelocityTracker()
-                        tracker.addPosition(down.uptimeMillis, down.position)
+                        tracker.addPointerInputChange(down)
                         val slop = viewConfiguration.touchSlop
                         var dragging = false
                         var gaveUp = false
                         while (true) {
                             val ev = awaitPointerEvent()
                             val c = ev.changes.firstOrNull { it.id == down.id } ?: break
-                            tracker.addPosition(c.uptimeMillis, c.position)
+                            tracker.addPointerInputChange(c)
                             if (!c.pressed) {
                                 when {
                                     dragging -> actions.panelRelease(tracker.calculateVelocity().x * outward)

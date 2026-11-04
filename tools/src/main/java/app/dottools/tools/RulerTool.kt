@@ -258,7 +258,10 @@ fun RulerTool(env: ToolEnv) {
                     }
                 } else {
                     if (parts == 0) {
-                        Label("LONGER THAN THE SCREEN? ADD, SLIDE THE PHONE ON, MEASURE THE REST.", Modifier.fillMaxWidth())
+                        Body(
+                            "Longer than the screen? Tap Add, slide the phone along so the end sits on the top line, and measure the rest.",
+                            color = p.muted, size = 13.sp,
+                        )
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Segmented(listOf(false to "mm", true to "inch"), inches, Modifier.weight(1f)) { Settings.setRulerInches(it) }
