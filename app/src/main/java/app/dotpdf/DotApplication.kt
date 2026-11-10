@@ -3,6 +3,7 @@ package app.dotpdf
 import android.app.Application
 import android.content.SharedPreferences
 import app.dotpdf.data.Library
+import app.dotpdf.data.Look
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 
 class DotApplication : Application() {
@@ -11,6 +12,7 @@ class DotApplication : Application() {
         PDFBoxResourceLoader.init(applicationContext)
         library = Library(this)
         prefs = getSharedPreferences("dot", MODE_PRIVATE)
+        Look.init(prefs)
     }
 
     companion object {

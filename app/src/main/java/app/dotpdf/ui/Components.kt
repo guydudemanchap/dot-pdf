@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -36,13 +38,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import app.dotpdf.data.Look
+import app.dotpdf.data.Numerals
 import kotlinx.coroutines.delay
 
 val BtnShape = RoundedCornerShape(6.dp)
@@ -53,9 +59,44 @@ fun Label(text: String, modifier: Modifier = Modifier, color: Color = Dot.Muted)
     Text(text.uppercase(), modifier = modifier, style = DotType.label.copy(color = color), maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
+/** Dot-matrix text. Numbers switch to plain mono when Settings asks; the wordmark never does. */
 @Composable
 fun DotsText(text: String, modifier: Modifier = Modifier, size: Int = 24, color: Color = Dot.Fg) {
-    Text(text, modifier = modifier, style = DotType.dots.copy(fontSize = size.sp, color = color), maxLines = 1)
+    val plain = Look.style.numerals == Numerals.PLAIN && text.any { it.isDigit() }
+    val style = if (plain) {
+        TextStyle(fontFamily = MonoFamily, fontWeight = FontWeight.Medium, fontSize = (size * 0.86f).sp, color = color)
+    } else {
+        DotType.dots.copy(fontSize = size.sp, color = color)
+    }
+    Text(text, modifier = modifier, style = style, maxLines = 1)
+}
+
+/** One choice out of a few, side by side. The chosen one is filled; nothing else is coloured. */
+@Composable
+fun <T> Segmented(options: List<Pair<T, String>>, selected: T, modifier: Modifier = Modifier, onPick: (T) -> Unit) {
+    val view = androidx.compose.ui.platform.LocalView.current
+    Row(modifier.height(40.dp).clip(BtnShape).border(1.dp, Dot.Line, BtnShape)) {
+        options.forEachIndexed { i, option ->
+            val on = option.first == selected
+            if (i > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(Dot.Line))
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .background(if (on) Dot.Fg else Color.Transparent)
+                    .selectable(selected = on, role = Role.RadioButton) {
+                        if (!on) {
+                            // Pick first, so turning Touch on is felt straight away.
+                            onPick(option.first)
+                            app.dotpdf.util.Haptics.segment(view)
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Label(option.second, color = if (on) Color.Black else Dot.Muted)
+            }
+        }
+    }
 }
 
 @Composable

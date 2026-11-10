@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -55,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.graphicsLayer
 import app.dotpdf.data.Mark
+import app.dotpdf.data.PageTone
 import app.dotpdf.pdf.FieldKind
 import app.dotpdf.pdf.FormField
 import app.dotpdf.pdf.OutlineItem
@@ -73,6 +75,7 @@ import app.dotpdf.ui.DotsText
 import app.dotpdf.ui.Hairline
 import app.dotpdf.ui.IconTap
 import app.dotpdf.ui.Label
+import app.dotpdf.ui.Segmented
 import app.dotpdf.ui.SheetRow
 import app.dotpdf.ui.SheetSurface
 import app.dotpdf.util.pad2
@@ -308,7 +311,7 @@ fun Thumb(view: PdfView, index: Int, version: Int, night: Boolean, modifier: Mod
     Box(
         modifier
             .clip(androidx.compose.foundation.shape.RoundedCornerShape(3.dp))
-            .background(if (night) Dot.Raise else Dot.PaperSlot)
+            .background(pageSlot(night))
             .border(if (highlighted) 2.dp else 1.dp, if (highlighted) Dot.Accent else Dot.Line, androidx.compose.foundation.shape.RoundedCornerShape(3.dp)),
         contentAlignment = Alignment.Center,
     ) {
@@ -321,7 +324,7 @@ fun Thumb(view: PdfView, index: Int, version: Int, night: Boolean, modifier: Mod
                     .padding(if (rotate % 180 != 0) 6.dp else 0.dp)
                     .graphicsLayer { rotationZ = rotate.toFloat() },
                 contentScale = ContentScale.Fit,
-                colorFilter = if (night) NightFilter else null,
+                colorFilter = pageFilter(night),
             )
         }
     }
@@ -334,12 +337,12 @@ fun MoreSheet(
     hasForm: Boolean,
     hasOriginal: Boolean,
     reading: Boolean,
-    night: Boolean,
+    tone: PageTone,
     keepOn: Boolean,
     onForm: () -> Unit,
     onPages: () -> Unit,
     onRead: () -> Unit,
-    onNight: (Boolean) -> Unit,
+    onTone: (PageTone) -> Unit,
     onKeepOn: (Boolean) -> Unit,
     onFocus: () -> Unit,
     onCompress: () -> Unit,
@@ -361,7 +364,31 @@ fun MoreSheet(
             if (hasForm) SheetRow(DotIcons.Form, "Fill form", hint = "Type into this PDF’s fields and tick its boxes", onClick = onForm)
             SheetRow(DotIcons.Pages, "Organize pages", hint = "Drag to reorder, rotate, copy, delete, extract, add pages", onClick = onPages)
             SheetRow(DotIcons.Speaker, if (reading) "Stop reading" else "Read aloud", hint = "Reads from this page onward", onClick = onRead)
-            SheetRow(DotIcons.Moon, "Night pages", hint = "White pages turn black, easier at night and on battery", trailing = { DotSwitch(night, onNight) }) { onNight(!night) }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 13.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Icon(DotIcons.Moon, null, tint = Dot.Fg, modifier = Modifier.size(22.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Page tone", style = DotType.body)
+                    Text(
+                        when (tone) {
+                            PageTone.PAPER -> "Pages as they are"
+                            PageTone.WARM -> "Cream paper, softer in the evening"
+                            PageTone.MONO -> "Grey pages. Your own marks keep their colour"
+                            PageTone.NIGHT -> "White pages turn black, easier at night and on battery"
+                        },
+                        style = DotType.small,
+                    )
+                }
+            }
+            Segmented(
+                PageTone.entries.map { it to it.label },
+                tone,
+                Modifier.fillMaxWidth().padding(start = 36.dp, bottom = 10.dp),
+                onPick = onTone,
+            )
             SheetRow(DotIcons.Screen, "Keep screen on", hint = "Stops the screen dimming while you read", trailing = { DotSwitch(keepOn, onKeepOn) }) { onKeepOn(!keepOn) }
             SheetRow(DotIcons.Eye, "Focus mode", hint = "Hide the bars. Tap a page to bring them back", onClick = onFocus)
             Hairline(Modifier.padding(vertical = 4.dp))

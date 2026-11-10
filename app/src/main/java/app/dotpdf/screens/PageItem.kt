@@ -67,6 +67,8 @@ import app.dotpdf.edit.NightMatrix
 import app.dotpdf.edit.StampEdit
 import app.dotpdf.edit.TextEdit
 import app.dotpdf.edit.Tool
+import app.dotpdf.data.Look
+import app.dotpdf.data.PageTone
 import app.dotpdf.edit.nightColor
 import app.dotpdf.pdf.NormRect
 import app.dotpdf.pdf.PageLink
@@ -85,6 +87,43 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 val NightFilter = ColorFilter.colorMatrix(ColorMatrix(NightMatrix))
+
+/** Warm takes the blue out of white paper. Mono drops colour and leaves your own marks as the only colour. */
+private val WarmFilter = ColorFilter.colorMatrix(
+    ColorMatrix(
+        floatArrayOf(
+            1f, 0f, 0f, 0f, 0f,
+            0f, 0.95f, 0f, 0f, 0f,
+            0f, 0f, 0.82f, 0f, 0f,
+            0f, 0f, 0f, 1f, 0f,
+        ),
+    ),
+)
+private val MonoFilter = ColorFilter.colorMatrix(
+    ColorMatrix(
+        floatArrayOf(
+            0.299f, 0.587f, 0.114f, 0f, 0f,
+            0.299f, 0.587f, 0.114f, 0f, 0f,
+            0.299f, 0.587f, 0.114f, 0f, 0f,
+            0f, 0f, 0f, 1f, 0f,
+        ),
+    ),
+)
+
+/** The filter a page is drawn through, from the page tone picked in the reader. */
+fun pageFilter(night: Boolean): ColorFilter? = when {
+    night -> NightFilter
+    Look.style.tone == PageTone.WARM -> WarmFilter
+    Look.style.tone == PageTone.MONO -> MonoFilter
+    else -> null
+}
+
+/** What shows behind a page while it is still being drawn. */
+fun pageSlot(night: Boolean): Color = when {
+    night -> Dot.Raise
+    Look.style.tone == PageTone.WARM -> Color(0xFFE9DFC6)
+    else -> Dot.PaperSlot
+}
 
 private val RibbonShape = GenericShape { s, _ ->
     moveTo(0f, 0f)
@@ -163,7 +202,7 @@ fun PageItem(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(pageSize.ratio)
-                .background(if (night) Dot.Raise else Dot.PaperSlot),
+                .background(pageSlot(night)),
         ) {
             val wPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
             val hPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
@@ -172,7 +211,7 @@ fun PageItem(
                 Image(
                     image, "Page ${index + 1}", Modifier.fillMaxSize(),
                     contentScale = ContentScale.FillBounds,
-                    colorFilter = if (night) NightFilter else null,
+                    colorFilter = pageFilter(night),
                 )
             }
 
@@ -180,7 +219,7 @@ fun PageItem(
                 Canvas(Modifier.fillMaxSize()) {
                     for (r in hits) {
                         drawRect(
-                            Dot.Accent.copy(alpha = 0.4f),
+                            Dot.PageMark.copy(alpha = 0.4f),
                             topLeft = Offset(r.l * size.width, r.t * size.height),
                             size = Size((r.r - r.l) * size.width, (r.b - r.t) * size.height),
                         )
@@ -198,7 +237,7 @@ fun PageItem(
                         var x = l.rect.l * size.width + dot
                         val end = l.rect.r * size.width
                         while (x <= end) {
-                            drawCircle(Dot.Accent.copy(alpha = 0.85f), radius = dot, center = Offset(x, y))
+                            drawCircle(Dot.PageMark.copy(alpha = 0.85f), radius = dot, center = Offset(x, y))
                             x += step
                         }
                     }
@@ -238,7 +277,7 @@ fun PageItem(
                 Canvas(Modifier.fillMaxSize()) {
                     for (r in selection) {
                         drawRect(
-                            Dot.Accent.copy(alpha = 0.3f),
+                            Dot.PageMark.copy(alpha = 0.3f),
                             topLeft = Offset(r.l * size.width, r.t * size.height),
                             size = Size((r.r - r.l) * size.width, (r.b - r.t) * size.height),
                         )
@@ -248,8 +287,8 @@ fun PageItem(
                     val a = selection.first()
                     val b = selection.last()
                     for ((x, r) in listOf(a.l * size.width to a, b.r * size.width to b)) {
-                        drawRect(Dot.Accent, topLeft = Offset(x - stem / 2f, r.t * size.height), size = Size(stem, (r.b - r.t) * size.height))
-                        drawCircle(Dot.Accent, radius = knob, center = Offset(x, r.b * size.height + knob))
+                        drawRect(Dot.PageMark, topLeft = Offset(x - stem / 2f, r.t * size.height), size = Size(stem, (r.b - r.t) * size.height))
+                        drawCircle(Dot.PageMark, radius = knob, center = Offset(x, r.b * size.height + knob))
                     }
                 }
             }
@@ -419,7 +458,7 @@ private fun TextItem(e: TextEdit, wPx: Float, hPx: Float, night: Boolean, editab
     var mod = Modifier.offset { IntOffset((e.x * wPx).roundToInt(), (e.y * hPx).roundToInt()) }
     if (editable) {
         mod = mod
-            .border(1.dp, Dot.Accent, RoundedCornerShape(2.dp))
+            .border(1.dp, Dot.PageMark, RoundedCornerShape(2.dp))
             .pointerInput(e.id, wPx, hPx) {
                 detectDragGestures(
                     onDragStart = { cb().onMoveStart(e.id) },
@@ -459,7 +498,7 @@ private fun StampItem(e: StampEdit, wPx: Float, hPx: Float, night: Boolean, edit
         .size(wDp, hDp)
     if (editable) {
         mod = mod
-            .border(1.dp, Dot.Accent, RoundedCornerShape(2.dp))
+            .border(1.dp, Dot.PageMark, RoundedCornerShape(2.dp))
             .pointerInput(e.id, wPx, hPx) {
                 detectDragGestures(
                     onDragStart = { cb().onMoveStart(e.id) },
@@ -476,7 +515,7 @@ private fun StampItem(e: StampEdit, wPx: Float, hPx: Float, night: Boolean, edit
             Image(
                 i, "Signature", Modifier.fillMaxSize(),
                 contentScale = ContentScale.FillBounds,
-                colorFilter = if (night) NightFilter else null,
+                colorFilter = pageFilter(night),
             )
         }
         if (editable) {
@@ -486,7 +525,7 @@ private fun StampItem(e: StampEdit, wPx: Float, hPx: Float, night: Boolean, edit
                     .offset(x = 11.dp, y = (-11).dp)
                     .size(24.dp)
                     .clip(CircleShape)
-                    .background(Dot.Accent)
+                    .background(Dot.PageMark)
                     .clickable { cb().onDelete(e.id) },
                 contentAlignment = Alignment.Center,
             ) {
@@ -498,7 +537,7 @@ private fun StampItem(e: StampEdit, wPx: Float, hPx: Float, night: Boolean, edit
                     .offset(x = 11.dp, y = 11.dp)
                     .size(24.dp)
                     .clip(RoundedCornerShape(5.dp))
-                    .background(Dot.Accent)
+                    .background(Dot.PageMark)
                     .pointerInput(e.id, wPx) {
                         detectDragGestures(
                             onDragStart = { cb().onMoveStart(e.id) },

@@ -332,7 +332,7 @@ private fun BlankThumb(night: Boolean, highlighted: Boolean, modifier: Modifier)
             Modifier
                 .fillMaxSize(0.72f)
                 .clip(shape)
-                .background(if (night) Dot.Raise else Dot.PaperSlot)
+                .background(pageSlot(night))
                 .border(if (highlighted) 2.dp else 1.dp, if (highlighted) Dot.Accent else Dot.Line, shape),
             contentAlignment = Alignment.Center,
         ) {

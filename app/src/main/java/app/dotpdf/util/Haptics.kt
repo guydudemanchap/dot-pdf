@@ -7,25 +7,30 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.view.HapticFeedbackConstants
 import android.view.View
-import app.dotpdf.DotApplication
+import app.dotpdf.data.Feel
+import app.dotpdf.data.Look
 
 /**
  * The app's sense of touch. Each moment gets the system's own tuned effect,
  * so it feels like the rest of the phone; Save gets a small signature of its own.
  */
 object Haptics {
-    val enabled: Boolean
-        get() = try { DotApplication.prefs.getBoolean("haptics", true) } catch (_: Exception) { true }
+    val enabled: Boolean get() = Look.style.feel != Feel.OFF
 
     private fun fire(view: View, constant: Int) {
         if (enabled) view.performHapticFeedback(constant)
+    }
+
+    /** The busy ones: pages passing, handles moving. Only at Full. */
+    private fun fine(view: View, constant: Int) {
+        if (Look.style.feel == Feel.FULL) view.performHapticFeedback(constant)
     }
 
     /** Buttons in the bars. */
     fun tap(view: View) = fire(view, HapticFeedbackConstants.CONTEXT_CLICK)
 
     /** A page passing under your thumb while scrolling. */
-    fun tick(view: View) = fire(
+    fun tick(view: View) = fine(
         view,
         if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.SEGMENT_FREQUENT_TICK else HapticFeedbackConstants.CLOCK_TICK,
     )
@@ -39,7 +44,7 @@ object Haptics {
     fun press(view: View) = fire(view, HapticFeedbackConstants.LONG_PRESS)
 
     /** Selection handles moving over letters. */
-    fun handle(view: View) = fire(view, HapticFeedbackConstants.TEXT_HANDLE_MOVE)
+    fun handle(view: View) = fine(view, HapticFeedbackConstants.TEXT_HANDLE_MOVE)
 
     /** Picking a page up to drag it. */
     fun lift(view: View) = fire(
