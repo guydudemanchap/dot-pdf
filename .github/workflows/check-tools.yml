@@ -43,16 +43,6 @@ jobs:
           name: test-apks
           path: Dot*-test-*.apk
 
-      - name: Hand the test APK over on a temporary branch
-        run: |
-          mkdir handover && cp DotTools-test-*.apk handover/ && cd handover
-          git init -q
-          git config user.name "dot-qa"
-          git config user.email "dot-qa@users.noreply.github.com"
-          git checkout -q -b test-build
-          git add -A
-          git commit -q -m "Test build"
-          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" test-build
 
   emulator:
     runs-on: ubuntu-latest
