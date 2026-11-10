@@ -170,6 +170,8 @@ to_morse
 shot chamber-00a-morse-box
 type_message "HE_IS_ALIVE"
 shot chamber-00-typed
+ui_dump && cp "$OUT/ui.xml" "$OUT/ui-morse.xml"
+grep -F 'text="FLASH MESSAGE"' "$OUT/ui.xml" | head -3 | cut -c1-600
 tap_text "FLASH MESSAGE"
 sleep 2
 expect_not "MOVE IN" "with no chamber, the phrase opens nothing"

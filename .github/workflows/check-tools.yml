@@ -90,7 +90,7 @@ jobs:
         run: |
           [ -d qa ] || exit 0
           cd qa
-          rm -f logcat.txt ui.xml
+          rm -f logcat.txt
           git init -q
           git config user.name "dot-qa"
           git config user.email "dot-qa@users.noreply.github.com"
