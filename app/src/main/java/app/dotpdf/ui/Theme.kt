@@ -11,18 +11,29 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import app.dotpdf.R
+import app.dotpdf.data.Accent as AccentChoice
+import app.dotpdf.data.Ground
+import app.dotpdf.data.Look
 
-/** Black base, warm hairlines, one matte orange. */
+/**
+ * Black base, warm hairlines, one accent. The ground and the accent follow Settings;
+ * they are read fresh each time, so a change redraws every screen at once.
+ */
 object Dot {
-    val Bg = Color(0xFF000000)
-    val Surface = Color(0xFF0C0B0A)
-    val Raise = Color(0xFF161412)
-    val Line = Color(0xFF2A2622)
+    private val charcoal: Boolean get() = Look.style.ground == Ground.CHARCOAL
+
+    val Bg: Color get() = if (charcoal) Color(0xFF131211) else Color(0xFF000000)
+    val Surface: Color get() = if (charcoal) Color(0xFF1B1A18) else Color(0xFF0C0B0A)
+    val Raise: Color get() = if (charcoal) Color(0xFF242220) else Color(0xFF161412)
+    val Line: Color get() = if (charcoal) Color(0xFF363330) else Color(0xFF2A2622)
+    val Dim: Color get() = if (charcoal) Color(0xFF48433E) else Color(0xFF2B2724)
     val Fg = Color(0xFFECE8E3)
     val Muted = Color(0xFF8F8881)
-    val Dim = Color(0xFF2B2724)
-    val Accent = Color(0xFFD9652B)
-    val AccentSoft = Color(0x33D9652B)
+    val Accent: Color get() = Color(Look.style.accent.argb)
+    val AccentSoft: Color get() = Accent.copy(alpha = 0.2f)
+
+    /** Highlights and handles drawn on a page. A white accent would vanish on white paper, so it turns grey there. */
+    val PageMark: Color get() = if (Look.style.accent == AccentChoice.WHITE) Color(0xFF9A948D) else Accent
     val PaperSlot = Color(0xFFE7E4DF)
     val Danger = Color(0xFFE5484D)
 }

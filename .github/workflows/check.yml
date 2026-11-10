@@ -1,0 +1,41 @@
+name: Check pull request
+
+# Compiles both apps and runs the unit tests on a pull request, without publishing anything.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Compile both apps and run unit tests
+        run: ./gradlew --no-daemon --stacktrace :app:assembleDebug :tools:assembleDebug :tools:testDebugUnitTest
+
+      # A test build of Dot PDF to try on a phone before merging. It is numbered one above the
+      # latest release, so it installs over the released app and the next release installs over it.
+      - name: Build a test APK of Dot PDF
+        run: |
+          latest=$(gh api "repos/${{ github.repository }}/actions/workflows/build.yml/runs?per_page=1" --jq '.workflow_runs[0].run_number')
+          GITHUB_RUN_NUMBER=$((latest + 1)) ./gradlew --no-daemon --stacktrace :app:assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "DotPDF-test-$((latest + 1)).apk"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DotPDF-test
+          path: DotPDF-test-*.apk

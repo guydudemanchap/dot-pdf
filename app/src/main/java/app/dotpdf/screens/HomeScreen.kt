@@ -28,6 +28,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -43,6 +46,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -57,6 +63,11 @@ import app.dotpdf.pdf.PdfOps
 import app.dotpdf.ui.BoxShape
 import app.dotpdf.ui.ConfirmDialog
 import app.dotpdf.ui.Dot
+import app.dotpdf.data.Accent
+import app.dotpdf.data.Feel
+import app.dotpdf.data.Ground
+import app.dotpdf.data.Look
+import app.dotpdf.data.Numerals
 import app.dotpdf.ui.DotButton
 import app.dotpdf.ui.DotDialog
 import app.dotpdf.ui.DotField
@@ -67,6 +78,7 @@ import app.dotpdf.ui.GlyphProgress
 import app.dotpdf.ui.Hairline
 import app.dotpdf.ui.IconTap
 import app.dotpdf.ui.Label
+import app.dotpdf.ui.Segmented
 import app.dotpdf.ui.SheetOverlay
 import app.dotpdf.ui.SheetRow
 import app.dotpdf.ui.SheetSurface
@@ -254,20 +266,63 @@ fun HomeScreen(onOpen: (String) -> Unit, onMerge: (List<Uri>) -> Unit, setBusy: 
 
         SheetOverlay(visible = settingsOpen, onDismiss = { settingsOpen = false }) {
             SheetSurface(title = "Settings", onClose = { settingsOpen = false }) {
-                Column(Modifier.padding(horizontal = 18.dp).padding(top = 4.dp, bottom = 18.dp)) {
-                    var haptics by remember { mutableStateOf(DotApplication.prefs.getBoolean("haptics", true)) }
-                    val hostView = androidx.compose.ui.platform.LocalView.current
-                    SheetRow(DotIcons.Screen, "Vibration feedback", hint = "Ticks as pages pass, on handles, drags and Save", trailing = {
-                        DotSwitch(haptics) {
-                            haptics = it
-                            DotApplication.prefs.edit().putBoolean("haptics", it).apply()
+                val style = Look.style
+                val hostView = androidx.compose.ui.platform.LocalView.current
+                Column(
+                    Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 18.dp)
+                        .padding(top = 4.dp, bottom = 18.dp),
+                ) {
+                    Label("Accent")
+                    Spacer(Modifier.height(10.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Accent.entries.forEach { a ->
+                            AccentChoice(a, selected = a == style.accent) {
+                                if (a != style.accent) {
+                                    Haptics.segment(hostView)
+                                    Look.update { it.copy(accent = a) }
+                                }
+                            }
                         }
-                    }) {
-                        haptics = !haptics
-                        DotApplication.prefs.edit().putBoolean("haptics", haptics).apply()
-                        Haptics.toggle(hostView, haptics)
                     }
-                    Hairline(Modifier.padding(vertical = 6.dp))
+                    Spacer(Modifier.height(18.dp))
+                    Label("Ground")
+                    Spacer(Modifier.height(8.dp))
+                    Segmented(listOf(Ground.BLACK to "Black", Ground.CHARCOAL to "Charcoal"), style.ground, Modifier.fillMaxWidth()) { v ->
+                        Look.update { it.copy(ground = v) }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Label("Page numbers")
+                    Spacer(Modifier.height(8.dp))
+                    Segmented(listOf(Numerals.DOTS to "Dot matrix", Numerals.PLAIN to "Plain"), style.numerals, Modifier.fillMaxWidth()) { v ->
+                        Look.update { it.copy(numerals = v) }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Label("Touch")
+                    Spacer(Modifier.height(8.dp))
+                    Segmented(listOf(Feel.OFF to "Off", Feel.SOFT to "Soft", Feel.FULL to "Full"), style.feel, Modifier.fillMaxWidth()) { v ->
+                        Look.update { it.copy(feel = v) }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        when (style.feel) {
+                            Feel.OFF -> "No vibration."
+                            Feel.SOFT -> "Taps, drags and Save. No ticks as pages pass."
+                            Feel.FULL -> "Everything, with a tick for each page that passes."
+                        },
+                        style = DotType.small,
+                    )
+                    Hairline(Modifier.padding(top = 14.dp, bottom = 2.dp))
+                    SheetRow(DotIcons.Down, "Volume keys scroll", hint = "Down moves on, Up goes back. Paused while reading aloud", trailing = {
+                        DotSwitch(style.volumeKeys) { on -> Look.update { it.copy(volumeKeys = on) } }
+                    }) {
+                        val on = !style.volumeKeys
+                        Look.update { it.copy(volumeKeys = on) }
+                        Haptics.toggle(hostView, on)
+                    }
+                    Hairline(Modifier.padding(top = 2.dp, bottom = 14.dp))
                     Label("App icon")
                     Spacer(Modifier.height(10.dp))
                     AppIcons.all.chunked(3).forEach { row ->
@@ -345,6 +400,24 @@ private fun ToolTile(icon: ImageVector, label: String, modifier: Modifier = Modi
     ) {
         Icon(icon, label, tint = if (primary) androidx.compose.ui.graphics.Color.Black else Dot.Fg, modifier = Modifier.size(24.dp))
         Label(label, color = if (primary) androidx.compose.ui.graphics.Color.Black else Dot.Fg)
+    }
+}
+
+@Composable
+private fun AccentChoice(accent: Accent, selected: Boolean, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(
+            Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .semantics { contentDescription = "${accent.label} accent" }
+                .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+                .border(1.5.dp, if (selected) Dot.Fg else Color.Transparent, CircleShape)
+                .padding(6.dp)
+                .clip(CircleShape)
+                .background(Color(accent.argb)),
+        )
+        Label(accent.label, color = if (selected) Dot.Fg else Dot.Muted)
     }
 }
 

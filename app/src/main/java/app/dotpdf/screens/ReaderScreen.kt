@@ -18,6 +18,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -78,6 +79,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.dotpdf.DotApplication
+import app.dotpdf.data.Look
+import app.dotpdf.data.PageTone
 import app.dotpdf.edit.DraftInk
 import app.dotpdf.edit.EditSession
 import app.dotpdf.edit.InkColors
@@ -117,6 +120,7 @@ import app.dotpdf.ui.Toaster
 import app.dotpdf.util.Haptics
 import app.dotpdf.util.PageImages
 import app.dotpdf.util.Speaker
+import app.dotpdf.util.VolumeKeys
 import app.dotpdf.util.copyUriTo
 import app.dotpdf.util.printPdf
 import app.dotpdf.util.pad2
@@ -240,7 +244,7 @@ fun ReaderScreen(id: String, onBack: () -> Unit, onOpenDoc: (String) -> Unit, se
     }
 
     // ---------------------------------------------------------------- reading settings
-    var night by remember { mutableStateOf(prefs.getBoolean("night", true)) }
+    val night = Look.style.tone == PageTone.NIGHT
     var keepOn by remember { mutableStateOf(prefs.getBoolean("keepOn", false)) }
     DisposableEffect(keepOn) {
         hostView.keepScreenOn = keepOn
@@ -297,6 +301,25 @@ fun ReaderScreen(id: String, onBack: () -> Unit, onOpenDoc: (String) -> Unit, se
             try { textDoc[0]?.close() } catch (_: Exception) { }
             textDoc[0] = null
         }
+    }
+
+    // ---------------------------------------------------------------- volume keys
+    // Only while plainly reading: not with a sheet open, a tool in hand, or the voice reading aloud.
+    val keysScroll = rememberUpdatedState(
+        Look.style.volumeKeys && sheet == Sheet.NONE && tool == Tool.NONE && readingPage == null && !showPages && !showPad,
+    )
+    DisposableEffect(Unit) {
+        val mine: (Int) -> Boolean = { step ->
+            if (keysScroll.value) {
+                val screen = listState.layoutInfo.viewportSize.height.toFloat()
+                scope.launch { listState.animateScrollBy(screen * 0.85f * step / scale.coerceAtLeast(1f)) }
+                true
+            } else {
+                false
+            }
+        }
+        VolumeKeys.handler = mine
+        onDispose { if (VolumeKeys.handler === mine) VolumeKeys.handler = null }
     }
 
     // ---------------------------------------------------------------- actions
@@ -1134,7 +1157,7 @@ fun ReaderScreen(id: String, onBack: () -> Unit, onOpenDoc: (String) -> Unit, se
                 hasForm = hasForm,
                 hasOriginal = entry.hasOriginal,
                 reading = readingPage != null,
-                night = night,
+                tone = Look.style.tone,
                 keepOn = keepOn,
                 onForm = {
                     scope.launch { if (saveEdits()) sheet = Sheet.FORM }
@@ -1147,10 +1170,7 @@ fun ReaderScreen(id: String, onBack: () -> Unit, onOpenDoc: (String) -> Unit, se
                     sheet = Sheet.NONE
                     if (readingPage != null) stopReading() else readPage(current)
                 },
-                onNight = {
-                    night = it
-                    prefs.edit().putBoolean("night", it).apply()
-                },
+                onTone = { t -> Look.update { it.copy(tone = t) } },
                 onKeepOn = {
                     keepOn = it
                     prefs.edit().putBoolean("keepOn", it).apply()

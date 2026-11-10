@@ -22,8 +22,11 @@ Every push to `main` builds a new APK automatically (see **Actions**). Newer bui
 - **Open with:** appears in Android's "Open with" and Share menus for PDFs.
 - **Saves to your file:** PDFs opened with Open update the original file on your phone when you save. Turn this off per file from its menu in the library.
 - **Print:** through Android's print screen.
-- **Touch:** light ticks as pages pass, detents on the scrubber and when dragging pages, handle ticks while selecting, and a small dot-dot-click on Save. Off switch in Settings.
-- **App icon:** six icons to choose from in Settings (the sliders at the top of the library), switched without reinstalling.
+- **Page tone:** Paper, Warm, Mono or Night, picked from More in the reader. Warm is cream paper for the evening, Mono turns pages grey so your own marks are the only colour, Night turns white pages black. Only the view changes, never the PDF.
+- **Touch:** light ticks as pages pass, detents on the scrubber and when dragging pages, handle ticks while selecting, and a small dot-dot-click on Save. Settings has Off, Soft (no ticks as pages pass) and Full.
+- **Volume keys:** optional. Volume down scrolls on by most of a screen, Volume up goes back. They stay volume keys while a PDF is read aloud or a sheet is open.
+- **Style:** in Settings (the sliders at the top of the library): one of six accent colours, a black or charcoal ground, and dot-matrix or plain page numbers. The same choices as Dot Tools, so the two apps can match.
+- **App icon:** six icons to choose from in Settings, switched without reinstalling.
 
 # Dot Tools
 
