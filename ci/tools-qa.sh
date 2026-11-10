@@ -113,7 +113,7 @@ center_of() {
   set -- $b
   echo "$(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))"
 }
-tap_text() { local c; c=$(center_of "$1") || { echo "   (no \"$1\" on screen)"; return 1; }; adb shell input tap $c; }
+tap_text() { local c; c=$(center_of "$1") || { echo "   (no \"$1\" on screen)"; return 1; }; echo "   tap \"$1\" at $c"; adb shell input tap $c; }
 hold_text() { local c; c=$(center_of "$1") || { echo "   (no \"$1\" on screen)"; return 1; }; adb shell input swipe $c $c "${2:-1700}"; }
 CHAMBER_FAIL=0
 expect() { if has_text "$1"; then echo "   ok: $2"; else echo "!! $2 (expected \"$1\" on screen)"; CHAMBER_FAIL=1; fi; }
@@ -127,12 +127,10 @@ to_morse() {
   adb shell input swipe $((W / 2)) $((H * 3 / 4)) $((W / 2)) $((H / 5)) 400
   sleep 1.5
 }
+# Puts a message in the Morse box. (Typing through adb lands on whatever has keyboard focus,
+# which on the emulator is the Back button, so the debug build takes the text directly.)
 type_message() {
-  tap_text "Type a message" || echo "   (the Morse box wasn't found)"
-  sleep 1
-  adb shell input text "$1"
-  sleep 0.8
-  adb shell input keyevent 66
+  qa --es morse "$1"
   sleep 1.2
 }
 
@@ -170,16 +168,8 @@ log "chamber: an ordinary message just flashes"
 qa --es chamber qa
 to_morse
 shot chamber-00a-morse-box
-tap_text "Type a message" || echo "   (the Morse box wasn't found)"
-sleep 1.5
-shot chamber-00b-focused
-adb shell input text "HE%sIS%sALIVE"
-sleep 1
-shot chamber-00c-text-in
-adb shell input keyevent 66
-sleep 1.2
+type_message "HE_IS_ALIVE"
 shot chamber-00-typed
-adb logcat -d -t 600 2>/dev/null | grep -E "DotRoute|dottools|InputMethod|KeyEvent|Back" | tail -150 > "$OUT/log-after-typing.txt" || true
 tap_text "FLASH MESSAGE"
 sleep 2
 expect_not "MOVE IN" "with no chamber, the phrase opens nothing"
@@ -188,7 +178,7 @@ log "chamber: holding Flash message offers to make one"
 adb shell input keyevent KEYCODE_HOME
 sleep 1
 to_morse
-type_message "HE%sIS%sALIVE"
+type_message "HE_IS_ALIVE"
 hold_text "FLASH MESSAGE" 1400
 sleep 2.5
 shot chamber-01-offer
@@ -231,14 +221,14 @@ sleep 2.5
 shot chamber-10-locked
 expect_not "MOVE IN" "Lock closes the chamber"
 to_morse
-type_message "HE%sIS%sDEAD"
+type_message "HE_IS_DEAD"
 tap_text "FLASH MESSAGE"
 sleep 2.5
 expect_not "MOVE IN" "a different phrase opens nothing"
 adb shell input keyevent KEYCODE_HOME
 sleep 1
 to_morse
-type_message "HE%sIS%sALIVE"
+type_message "HE_IS_ALIVE"
 tap_text "FLASH MESSAGE"
 sleep 4
 shot chamber-11-reopened

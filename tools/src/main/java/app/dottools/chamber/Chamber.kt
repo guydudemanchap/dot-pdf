@@ -111,6 +111,9 @@ object Chamber {
     @Volatile var qa = false
     val jump = MutableStateFlow<String?>(null)
 
+    /** The emulator check puts a message in the Morse box through this; its own typing is unreliable. */
+    val qaMessage = MutableStateFlow<String?>(null)
+
     const val MIN_PHRASE = 6
 
     private lateinit var app: Context

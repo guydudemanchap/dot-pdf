@@ -393,6 +393,13 @@ private fun MorseCard(sending: Boolean, pos: Int) {
     var message by rememberSaveable { mutableStateOf("") }
     var wpm by rememberSaveable { mutableIntStateOf(8) }
     var loop by rememberSaveable { mutableStateOf(false) }
+    val injected by Chamber.qaMessage.collectAsState()
+    LaunchedEffect(injected) {
+        injected?.let {
+            message = it
+            Chamber.qaMessage.value = null
+        }
+    }
     val text = Morse.normalize(message)
     val level by Torch.level.collectAsState()
     val scope = rememberCoroutineScope()

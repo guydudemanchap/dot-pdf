@@ -85,6 +85,7 @@ class QaReceiver : BroadcastReceiver() {
             }
         }
         intent.getStringExtra("chamber")?.let { chamber(it) }
+        intent.getStringExtra("morse")?.let { Chamber.qaMessage.value = it.replace('_', ' ') }
         intent.getStringExtra("place")?.let { v ->
             val parts = v.split(',')
             if (parts.size == 3) Settings.addPlace(Place(parts[0], parts[1].toDouble(), parts[2].toDouble(), System.currentTimeMillis()))
