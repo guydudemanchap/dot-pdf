@@ -21,11 +21,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import app.dottools.chamber.Chamber
+import app.dottools.chamber.ChamberHost
+import app.dottools.chamber.NewChamberScreen
 import app.dottools.data.Settings
 import app.dottools.data.ToolId
+import app.dottools.engine.Trail
 import app.dottools.panel.PanelService
 import app.dottools.screens.HomeScreen
 import app.dottools.screens.PanelSettingsScreen
@@ -68,6 +73,13 @@ class MainActivity : ComponentActivity() {
         // Back from Android's settings: the overlay switch or a permission may have changed.
         PermissionTick.bump()
         syncPanel()
+        Trail.wake(this)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Whatever was open behind the torch closes when the app leaves the screen.
+        Chamber.leaving()
     }
 
     private fun open(intent: Intent?) {
@@ -107,6 +119,17 @@ class MainActivity : ComponentActivity() {
     private fun App() {
         val current by route
         val home = { route.value = Route.Home }
+        val session by Chamber.session.collectAsState()
+        val offer by Chamber.offer.collectAsState()
+        val pending = offer
+        if (session != null) {
+            ChamberHost()
+            return
+        }
+        if (pending != null) {
+            NewChamberScreen(pending)
+            return
+        }
         BackHandler(enabled = current != Route.Home) { home() }
         Box(Modifier.fillMaxSize().background(LocalPalette.current.bg)) {
             AnimatedContent(

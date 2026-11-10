@@ -1,11 +1,13 @@
 package app.dottools
 
 import android.app.Application
+import app.dottools.chamber.Chamber
 import app.dottools.data.CrashLog
 import app.dottools.data.Settings
 import app.dottools.engine.CountdownTimer
 import app.dottools.engine.Metronome
 import app.dottools.engine.Stopwatch
+import app.dottools.engine.Trail
 import app.dottools.sensors.Torch
 
 class ToolsApp : Application() {
@@ -17,5 +19,7 @@ class ToolsApp : Application() {
         Metronome.init(this)
         CountdownTimer.init(this)
         Stopwatch.init(this)
+        Chamber.init(this)
+        Trail.init(this)
     }
 }

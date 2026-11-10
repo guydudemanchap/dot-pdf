@@ -72,6 +72,12 @@
                 android:value="Flashes the torch as an emergency signal (SOS or a Morse message) the user started, until they stop it, including with the screen off." />
         </service>
 
+        <!-- Keeps a trail recording with the screen off. Ends when the trail is stopped. -->
+        <service
+            android:name=".engine.TrailService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+
         <receiver
             android:name=".engine.TimerReceiver"
             android:exported="false" />

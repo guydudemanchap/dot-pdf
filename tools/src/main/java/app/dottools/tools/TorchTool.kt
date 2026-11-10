@@ -36,6 +36,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.IntOffset
+import app.dottools.chamber.Chamber
 import app.dottools.core.Morse
 import app.dottools.core.Signal
 import app.dottools.ui.Card
@@ -45,7 +46,10 @@ import app.dottools.ui.Hairline
 import app.dottools.ui.Segmented
 import app.dottools.ui.SettingRow
 import app.dottools.ui.numStyle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -390,6 +394,39 @@ private fun MorseCard(sending: Boolean, pos: Int) {
     var wpm by rememberSaveable { mutableIntStateOf(8) }
     var loop by rememberSaveable { mutableStateOf(false) }
     val text = Morse.normalize(message)
+    val level by Torch.level.collectAsState()
+    val scope = rememberCoroutineScope()
+    val keyboard = LocalSoftwareKeyboardController.current
+    // A message is checked against what the torch is keeping before it is flashed. Phones that
+    // keep nothing skip the check entirely, so an ordinary message starts at once.
+    var checking by remember { mutableStateOf(false) }
+    fun flash() = Torch.play(MORSE, Morse.timeline(message, Morse.unitMs(wpm)), repeat = loop)
+    fun send(held: Boolean) {
+        if (checking || text.isEmpty()) return
+        if (!held && !Chamber.any) {
+            flash()
+            return
+        }
+        val typed = message
+        val at = level
+        checking = true
+        scope.launch {
+            val opened = withContext(Dispatchers.IO) { Chamber.knock(typed, at) }
+            checking = false
+            when {
+                opened -> {
+                    message = ""
+                    keyboard?.hide()
+                }
+                held -> {
+                    message = ""
+                    keyboard?.hide()
+                    Chamber.offer.value = Chamber.Offer(typed, at)
+                }
+                else -> flash()
+            }
+        }
+    }
     val skipped = message.isNotBlank() && message.uppercase().count { !it.isWhitespace() } > text.count { it != ' ' }
     val list = rememberLazyListState()
     LaunchedEffect(pos, sending) { if (sending && pos >= 0) list.animateScrollToItem(maxOf(0, pos - 2)) }
@@ -401,7 +438,7 @@ private fun MorseCard(sending: Boolean, pos: Int) {
             modifier = Modifier.fillMaxWidth(),
             textStyle = TextStyle(fontFamily = GeistFamily, fontSize = 18.sp, color = p.fg),
             cursorBrush = SolidColor(p.accent),
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, imeAction = ImeAction.Done),
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false, imeAction = ImeAction.Done),
             maxLines = 3,
             decorationBox = { inner ->
                 Box(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
@@ -438,8 +475,9 @@ private fun MorseCard(sending: Boolean, pos: Int) {
             primary = !sending,
             enabled = sending || text.isNotEmpty(),
             touch = if (sending) Touch.DETENT else Touch.CONFIRM,
+            onLongClick = if (sending || text.isEmpty()) null else ({ send(held = true) }),
         ) {
-            if (sending) Torch.stopSignal() else Torch.play(MORSE, Morse.timeline(message, Morse.unitMs(wpm)), repeat = loop)
+            if (sending) Torch.stopSignal() else send(held = false)
         }
     }
 }

@@ -47,6 +47,8 @@ import app.dottools.data.Accent
 import app.dottools.engine.CountdownTimer
 import app.dottools.engine.Metronome
 import app.dottools.engine.Stopwatch
+import app.dottools.engine.Trail
+import app.dottools.tools.distanceText
 import kotlinx.coroutines.delay
 import app.dottools.data.CrashLog
 import app.dottools.data.Settings
@@ -270,6 +272,12 @@ private fun LiveValue(id: ToolId) {
                 Label("SPOTS", Modifier.padding(bottom = 5.dp))
             }
         }
+        ToolId.TRAIL -> {
+            val t by Trail.state.collectAsState()
+            if (t.points.size > 1) Num(distanceText(t.distance.toFloat()), 30.sp, color = if (t.recording) p.accent else p.fg)
+            else Label(if (t.recording) "RECORDING" else "THE WAY BACK", color = if (t.recording) p.accent else p.fg)
+        }
+        ToolId.SUN -> Label("LIGHT LEFT · MOON", color = p.fg)
         ToolId.SOUND -> Label("TAP TO LISTEN", color = p.fg)
         ToolId.RULER -> Label("MM · INCH", color = p.fg)
         ToolId.TIMER -> {

@@ -20,6 +20,8 @@ enum class ToolId(val title: String) {
     TUNER("Tuner"),
     CONVERTER("Converter"),
     GPS("GPS"),
+    TRAIL("Trail"),
+    SUN("Sun"),
     SOUND("Sound"),
     LIGHT("Light"),
     COUNTER("Counter"),

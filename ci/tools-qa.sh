@@ -35,7 +35,7 @@ sleep 1.5
 shot 01-home-scrolled
 
 log "every tool in the app"
-for t in COMPASS LEVEL RULER TORCH TIMER STOPWATCH METRONOME TUNER CONVERTER GPS SOUND LIGHT COUNTER; do
+for t in COMPASS LEVEL RULER TORCH TIMER STOPWATCH METRONOME TUNER CONVERTER GPS TRAIL SUN SOUND LIGHT COUNTER; do
   open_tool "$t"
   sleep 2.5
   shot "app-$t"
@@ -95,6 +95,164 @@ adb shell input swipe $((W / 2)) $((H * 3 / 4)) $((W / 2)) $((H / 5)) 400
 sleep 1.5
 shot app-TORCH-morse
 
+# ---------------------------------------------------------------- finding things on screen
+# Reads the screen the way a screen reader does and finds a piece of text on it.
+ui_dump() {
+  for i in 1 2 3; do
+    adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && adb shell cat /sdcard/ui.xml 2>/dev/null | tr '>' '>\n' > "$OUT/ui.xml" && [ -s "$OUT/ui.xml" ] && return 0
+    sleep 1
+  done
+  return 1
+}
+has_text() { ui_dump && grep -qF "text=\"$1\"" "$OUT/ui.xml"; }
+center_of() {
+  ui_dump || return 1
+  local b
+  b=$(grep -F "text=\"$1\"" "$OUT/ui.xml" | head -1 | grep -oE 'bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' | grep -oE '[0-9]+' | tr '\n' ' ')
+  [ -n "$b" ] || return 1
+  set -- $b
+  echo "$(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))"
+}
+tap_text() { local c; c=$(center_of "$1") || { echo "   (no \"$1\" on screen)"; return 1; }; adb shell input tap $c; }
+hold_text() { local c; c=$(center_of "$1") || { echo "   (no \"$1\" on screen)"; return 1; }; adb shell input swipe $c $c "${2:-1700}"; }
+CHAMBER_FAIL=0
+expect() { if has_text "$1"; then echo "   ok: $2"; else echo "!! $2 (expected \"$1\" on screen)"; CHAMBER_FAIL=1; fi; }
+expect_not() { if has_text "$1"; then echo "!! $2 (\"$1\" should not be on screen)"; CHAMBER_FAIL=1; else echo "   ok: $2"; fi; }
+to_morse() {
+  # Through another tool first, so the Morse box always starts empty.
+  open_tool COUNTER
+  sleep 1
+  open_tool TORCH
+  sleep 2
+  adb shell input swipe $((W / 2)) $((H * 3 / 4)) $((W / 2)) $((H / 5)) 400
+  sleep 1.5
+}
+type_message() {
+  tap_text "Type a message" || true
+  sleep 1
+  adb shell input text "$1"
+  sleep 0.8
+  adb shell input keyevent 66
+  sleep 1.2
+}
+
+log "trail: a real walk fed through the emulator's GPS"
+qa --es place "WELL,27.98920,86.92610"
+open_tool TRAIL
+sleep 2
+adb emu geo fix 86.92500 27.98800 >/dev/null 2>&1 || true
+sleep 3
+shot trail-00-before
+qa --es trail start
+sleep 2
+LAT=2798800
+LON=8692500
+for i in $(seq 1 16); do
+  LAT=$((LAT + 18 + (i % 3) * 6))
+  LON=$((LON + 26 - (i % 4) * 14))
+  adb emu geo fix "${LON:0:2}.${LON:2}" "${LAT:0:2}.${LAT:2}" >/dev/null 2>&1 || true
+  sleep 2.3
+done
+sleep 2
+shot trail-01-recording
+if has_text "BACK TO START"; then echo "   ok: the trail knows the way back"; else echo "!! the trail recorded nothing from the GPS"; CHAMBER_FAIL=1; fi
+qa --es trail stop
+sleep 1.5
+shot trail-02-stopped
+open_tool SUN
+sleep 4
+shot sun-00
+adb shell input swipe $((W / 2)) $((H * 3 / 4)) $((W / 2)) $((H / 4)) 400
+sleep 1.5
+shot sun-01-scrolled
+
+log "chamber: an ordinary message just flashes"
+qa --es chamber qa
+to_morse
+type_message "HE%sIS%sALIVE"
+shot chamber-00-typed
+tap_text "FLASH MESSAGE"
+sleep 2
+expect_not "MOVE IN" "with no chamber, the phrase opens nothing"
+
+log "chamber: holding Flash message offers to make one"
+adb shell input keyevent KEYCODE_HOME
+sleep 1
+to_morse
+type_message "HE%sIS%sALIVE"
+hold_text "FLASH MESSAGE" 1400
+sleep 2.5
+shot chamber-01-offer
+expect "NEW CHAMBER" "holding Flash message with a phrase shows the offer"
+hold_text "HOLD TO SEAL A NEW CHAMBER" 2200
+sleep 4
+shot chamber-02-empty
+expect "MOVE IN" "holding to seal opens a new, empty chamber"
+
+log "chamber: contents and every viewer"
+qa --es chamber fill
+sleep 6
+qa --es chamber list
+sleep 1.5
+shot chamber-03-list
+qa --es chamber PHOTO
+sleep 3
+shot chamber-04-photo
+qa --es chamber pdf
+sleep 4
+shot chamber-05-pdf
+qa --es chamber txt
+sleep 2.5
+shot chamber-06-text
+qa --es chamber note
+sleep 2.5
+shot chamber-07-note
+qa --es chamber settings
+sleep 2
+shot chamber-08-settings
+adb shell input swipe $((W / 2)) $((H * 3 / 4)) $((W / 2)) $((H / 5)) 400
+sleep 1.5
+shot chamber-09-settings-scrolled
+qa --es chamber list
+sleep 1.5
+
+log "chamber: Lock goes back to the torch, and only the phrase reopens it"
+tap_text "LOCK"
+sleep 2.5
+shot chamber-10-locked
+expect_not "MOVE IN" "Lock closes the chamber"
+to_morse
+type_message "HE%sIS%sDEAD"
+tap_text "FLASH MESSAGE"
+sleep 2.5
+expect_not "MOVE IN" "a different phrase opens nothing"
+adb shell input keyevent KEYCODE_HOME
+sleep 1
+to_morse
+type_message "HE%sIS%sALIVE"
+tap_text "FLASH MESSAGE"
+sleep 4
+shot chamber-11-reopened
+expect "MOVE IN" "the phrase opens the chamber again, with its contents"
+if has_text "05"; then echo "   ok: the five photos are still inside"; else echo "!! the reopened chamber lost its contents"; CHAMBER_FAIL=1; fi
+
+log "chamber: leaving the app locks it"
+adb shell input keyevent KEYCODE_HOME
+sleep 2
+adb shell am start -W -n "$PKG/.MainActivity" >/dev/null
+sleep 2.5
+shot chamber-12-after-leaving
+expect_not "MOVE IN" "leaving the app locks the chamber"
+if adb shell run-as "$PKG" sh -c 'cat no_backup/c/* 2>/dev/null' | grep -aq "Meet at the well\|route notes\|IMG_20"; then
+  echo "!! something readable was found in the chamber's files"; CHAMBER_FAIL=1
+else
+  echo "   ok: nothing readable in the chamber's files on disk"
+fi
+adb shell run-as "$PKG" ls -la no_backup/c > "$OUT/chamber-files.txt" 2>&1 || true
+qa --es chamber lock
+adb shell input keyevent KEYCODE_HOME
+sleep 1
+
 log "edge panel"
 qa --es panel on
 adb shell am start -W -n "$PKG/.MainActivity" >/dev/null
@@ -136,7 +294,7 @@ shot panel-01-swiped
 panel_up || { qa --es open 1; wait_panel; }
 
 log "every tool in the panel"
-for t in COMPASS RULER TIMER CONVERTER METRONOME TUNER STOPWATCH LEVEL TORCH GPS LIGHT COUNTER SOUND; do
+for t in COMPASS RULER TIMER CONVERTER METRONOME TUNER STOPWATCH LEVEL TORCH GPS TRAIL SUN LIGHT COUNTER SOUND; do
   qa --es tool "$t"
   sleep 2.4
   shot "panel-$t"
@@ -228,6 +386,10 @@ fi
 if grep -q "// CRASH: $PKG" "$OUT/monkey.txt"; then
   echo "!! Monkey found a crash:"
   grep -A 30 "// CRASH" "$OUT/monkey.txt" | head -80
+  PROBLEMS=1
+fi
+if [ "$CHAMBER_FAIL" = "1" ]; then
+  echo "!! The chamber or the trail didn't behave (see the lines marked !! above)."
   PROBLEMS=1
 fi
 if [ "$PANEL_FAIL" = "1" ]; then

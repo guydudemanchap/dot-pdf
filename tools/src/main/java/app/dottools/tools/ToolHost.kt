@@ -40,6 +40,8 @@ fun ToolContent(id: ToolId, env: ToolEnv, modifier: Modifier = Modifier) {
             ToolId.LEVEL -> LevelTool(env)
             ToolId.TORCH -> TorchTool(env)
             ToolId.GPS -> GpsTool(env)
+            ToolId.TRAIL -> TrailTool(env)
+            ToolId.SUN -> SunTool(env)
             ToolId.SOUND -> SoundTool(env)
             ToolId.LIGHT -> LightTool(env)
             ToolId.RULER -> RulerTool(env)
