@@ -142,11 +142,14 @@ internal fun Viewer(item: Chamber.Item, all: List<Chamber.Item>, onBack: () -> U
         }
         if (said != null) Body(said, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = p.accent, size = 13.sp)
         Hairline()
-        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (row.size > 1 && at >= 0) {
+        if (row.size > 1 && at >= 0) {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconTap(Icons.Back, "Previous") { onGo(row[(at - 1 + row.size) % row.size].id) }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { Label("${at + 1} OF ${row.size}", color = p.fg) }
                 IconTap(Icons.Next, "Next") { onGo(row[(at + 1) % row.size].id) }
             }
+        }
+        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             DotButton("Move out", Modifier.weight(1f), icon = Icons.OpenOut) {
                 Chamber.away = true
                 exporter.launch(item.name)
