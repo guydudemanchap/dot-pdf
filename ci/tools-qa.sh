@@ -99,7 +99,7 @@ shot app-TORCH-morse
 # Reads the screen the way a screen reader does and finds a piece of text on it.
 ui_dump() {
   for i in 1 2 3; do
-    adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && adb shell cat /sdcard/ui.xml 2>/dev/null | tr '>' '>\n' > "$OUT/ui.xml" && [ -s "$OUT/ui.xml" ] && return 0
+    adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && adb shell cat /sdcard/ui.xml 2>/dev/null | sed 's/>/>\n/g' > "$OUT/ui.xml" && [ -s "$OUT/ui.xml" ] && return 0
     sleep 1
   done
   return 1
