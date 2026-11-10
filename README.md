@@ -81,7 +81,7 @@ Every push runs the maths tests (pitch detection, unit tables, metronome timing,
 
 The emulator check also walks a trail by feeding positions through the emulator's GPS, and goes through the chamber the way a person would: it types a phrase into the Morse box, holds Flash message, seals a chamber, fills it, opens every viewer, locks it, checks that a different phrase opens nothing and the right one opens it again with its contents, checks that leaving the app locks it, and searches the chamber's files on disk for anything readable.
 
-Branches other than `main` get the same checks without a release (`.github/workflows/check-tools.yml`); their screenshots land on the `qa-pr` branch and their test APKs are attached to the run.
+Branches other than `main` get the same checks without a release (`.github/workflows/check-tools.yml`); their screenshots land on the `qa-pr` branch and their test APKs on the `test-build` branch.
 
 ## Style
 

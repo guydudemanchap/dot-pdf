@@ -184,7 +184,7 @@ fun TrailTool(env: ToolEnv) {
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Label(if (back != null) "BACK TO START" else "START A TRAIL BEFORE YOU SET OFF")
+                Label(if (back != null) "BACK TO START" else "NO TRAIL YET")
                 Row(verticalAlignment = Alignment.Bottom) {
                     Num(back?.let { "${pad3(it.first)}°" } ?: "—", 48.sp)
                     Spacer(Modifier.width(10.dp))

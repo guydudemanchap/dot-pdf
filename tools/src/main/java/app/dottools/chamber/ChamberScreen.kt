@@ -288,8 +288,7 @@ private fun ChamberList(
                         Title(if (moved.size == 1) "1 moved in" else "${moved.size} moved in")
                         Spacer(Modifier.height(6.dp))
                         Body(
-                            "The originals are still where they were. Dot Tools can ask Android to delete them now. " +
-                                "A copy already backed up to a cloud stays there until you delete it there.",
+                            "The originals are still on the phone.",
                             color = p.muted, size = 13.sp,
                         )
                         Spacer(Modifier.height(12.dp))
@@ -319,8 +318,7 @@ private fun ChamberList(
             if (items.isEmpty()) {
                 item(span = { GridItemSpan(3) }) {
                     Body(
-                        "Nothing in here yet. Move in photos, videos or any file, or write a note. " +
-                            "Whatever is in here is sealed on this phone and shows nowhere else: not in your gallery, your files, or recent apps.",
+                        "Nothing in here yet.",
                         Modifier.padding(top = 8.dp), color = p.muted, size = 14.sp,
                     )
                 }
@@ -476,7 +474,7 @@ private fun ChamberSettings(onBack: () -> Unit) {
         Chamber.away = false
         if (uri != null) scope.launch {
             val ok = withContext(Dispatchers.IO) { Chamber.backup(uri) }
-            backupSaid = if (ok) "Saved. It opens with the phrase and brightness this chamber has today." else "The backup couldn't be written there. Try another place."
+            backupSaid = if (ok) "Saved." else "Couldn't save there."
         }
     }
 
@@ -487,14 +485,8 @@ private fun ChamberSettings(onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Card {
-                Title("The way in")
-                Spacer(Modifier.height(6.dp))
-                Body(
-                    "In the torch, set the brightness, type the phrase in the Morse box and press Flash message. " +
-                        "With any other phrase or brightness the torch just flashes.",
-                    color = p.muted, size = 13.sp,
-                )
-                Spacer(Modifier.height(14.dp))
+                Title("Change the way in")
+                Spacer(Modifier.height(12.dp))
                 Label("NEW PHRASE")
                 Spacer(Modifier.height(8.dp))
                 PhraseField(phrase, { phrase = it; said = null }, "Type a new phrase")
@@ -523,17 +515,16 @@ private fun ChamberSettings(onBack: () -> Unit) {
                 Title("A second chamber")
                 Spacer(Modifier.height(6.dp))
                 Body(
-                    "A different phrase can open a different chamber, holding only things you don't mind showing. " +
-                        "In the torch, type the new phrase and hold Flash message. Neither chamber shows that the other exists.",
+                    "In the torch, hold Flash message with a different phrase.",
                     color = p.muted, size = 13.sp,
                 )
             }
             Card {
-                SettingRow("Lock when I leave", "Screen off, another app, or the home gesture") {
+                SettingRow("Lock when I leave") {
                     DotSwitch(prefs.lockOnLeave, "Lock when I leave") { on -> Chamber.setPrefs { it.copy(lockOnLeave = on) } }
                 }
                 Hairline()
-                SettingRow("Shake to lock", "Three sharp shakes close it at once") {
+                SettingRow("Shake to lock") {
                     DotSwitch(prefs.shakeToLock, "Shake to lock") { on -> Chamber.setPrefs { it.copy(shakeToLock = on) } }
                 }
             }
@@ -541,9 +532,7 @@ private fun ChamberSettings(onBack: () -> Unit) {
                 Title("Sealed backup")
                 Spacer(Modifier.height(6.dp))
                 Body(
-                    "One locked file with everything in this chamber. Keep it on a memory card, a computer or a cloud drive. " +
-                        "It opens only in Dot Tools, with this chamber's phrase and brightness as they are today. " +
-                        "To bring it back, type that phrase in the torch and hold Flash message.",
+                    "One locked file. Opens with today's phrase and brightness.",
                     color = p.muted, size = 13.sp,
                 )
                 Spacer(Modifier.height(12.dp))
@@ -566,8 +555,7 @@ private fun ChamberSettings(onBack: () -> Unit) {
             ) {
                 Label("NO WAY BACK IN", color = p.accent)
                 Body(
-                    "Forget the phrase or its brightness, or uninstall Dot Tools, and everything in this chamber is gone. " +
-                        "Nobody can recover it, including you. A sealed backup is the only spare.",
+                    "Forget the phrase, or uninstall, and it's gone. A sealed backup is the only spare.",
                     size = 14.sp,
                 )
             }
@@ -627,17 +615,15 @@ fun NewChamberScreen(offer: Chamber.Offer) {
                     Label(if (Torch.maxLevel > 1) "AT BRIGHTNESS ${offer.level} OF ${Torch.maxLevel}" else "THIS PHONE'S TORCH HAS ONE BRIGHTNESS")
                 }
                 Body(
-                    "Seal a chamber and this phrase becomes its only key. From then on, typing it in the Morse box at this brightness " +
-                        "and pressing Flash message opens a sealed space for photos, videos, files and notes. " +
-                        "At any other brightness, or with any other words, the torch simply flashes them.",
+                    "This phrase at this brightness becomes the only key.",
                     size = 14.sp,
                 )
                 Body(
-                    "There is no way back in without both. Nothing is stored that could remind you, and nobody can reset it.",
+                    "Forget either and there is no way back in.",
                     color = p.muted, size = 14.sp,
                 )
                 if (!longEnough) {
-                    Body("Use at least ${Chamber.MIN_PHRASE} letters or numbers. A short phrase is too easy to stumble on.", color = p.accent, size = 14.sp)
+                    Body("Use at least ${Chamber.MIN_PHRASE} letters or numbers.", color = p.accent, size = 14.sp)
                 }
                 said?.let { Body(it, color = p.accent, size = 14.sp) }
                 Spacer(Modifier.height(4.dp))

@@ -171,14 +171,7 @@ fun SunTool(env: ToolEnv) {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             SunDial(facing, track, done, sun, moon.spot, Modifier.fillMaxWidth(0.9f))
         }
-        Body(
-            if (facing != null) {
-                "Hold the phone flat. The dot points at the sun. If it doesn't, something nearby is pulling the compass off: step away from metal and check again."
-            } else {
-                "North is at the top. This phone has no compass, so turn yourself until the dot lines up with the sun to find north."
-            },
-            color = p.muted, size = 13.sp,
-        )
+        if (facing != null) Label("HOLD FLAT · THE DOT POINTS AT THE SUN")
         Card {
             SunRow("SUN NOW", if (sunUp) "${pad3(sun.azimuth.toFloat())}°" else "DOWN", if (sunUp) "${sun.altitude.roundToInt().coerceAtLeast(0)}° UP" else "", accent = sunUp)
             Hairline(Modifier.padding(vertical = 10.dp))
@@ -209,15 +202,6 @@ fun SunTool(env: ToolEnv) {
                 }
                 Num("${(moon.lit * 100).roundToInt()}%", 22.sp)
             }
-            Spacer(Modifier.height(10.dp))
-            Body(
-                when {
-                    moon.lit > 0.6 -> "Bright enough to walk by on open ground while it is up."
-                    moon.lit > 0.25 -> "Some light while it is up. Shapes, not detail."
-                    else -> "Little or no moonlight. Plan to be where you're going before last light."
-                },
-                color = p.muted, size = 13.sp,
-            )
         }
         Label(source)
         Spacer(Modifier.height(8.dp))

@@ -43,6 +43,18 @@ jobs:
           name: test-apks
           path: Dot*-test-*.apk
 
+      # The newest test APKs also sit on the test-build branch, easy to open from a phone.
+      - name: Put the test APKs on the test-build branch
+        run: |
+          mkdir handover && cp Dot*-test-*.apk handover/ && cd handover
+          git init -q
+          git config user.name "dot-qa"
+          git config user.email "dot-qa@users.noreply.github.com"
+          git checkout -q -b test-build
+          git add -A
+          git commit -q -m "Test build of ${{ github.ref_name }}"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" test-build
+
 
   emulator:
     runs-on: ubuntu-latest

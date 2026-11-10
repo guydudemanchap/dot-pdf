@@ -109,7 +109,7 @@ internal fun Viewer(item: Chamber.Item, all: List<Chamber.Item>, onBack: () -> U
         Chamber.away = false
         if (uri != null) scope.launch {
             val ok = withContext(Dispatchers.IO) { Chamber.export(item, uri) }
-            say(if (ok) "A readable copy is out. The sealed one is still here." else "It couldn't be written there. Try another place.")
+            say(if (ok) "Copied out." else "Couldn't save there.")
         }
     }
     val media = item.kind == Chamber.Kind.PHOTO || item.kind == Chamber.Kind.VIDEO
@@ -133,8 +133,7 @@ internal fun Viewer(item: Chamber.Item, all: List<Chamber.Item>, onBack: () -> U
                     Icon(Icons.Doc, null, tint = p.muted, modifier = Modifier.size(40.dp))
                     Label(sizeText(item.size), color = p.fg)
                     Body(
-                        "Kept sealed. Dot Tools can show photos, videos, sound, PDFs and text itself. " +
-                            "To open this in another app, move a copy out.",
+                        "Move it out to open it.",
                         color = p.muted, size = 14.sp,
                     )
                 }
@@ -292,7 +291,7 @@ private fun PlayerPane(item: Chamber.Item, video: Boolean) {
         ) {
             if (failed) {
                 Body(
-                    "This phone can't play that file here. Move a copy out to play it in another app.",
+                    "Can't play this here. Move it out to play it.",
                     Modifier.padding(32.dp), color = p.muted, size = 14.sp,
                 )
             } else {
@@ -419,7 +418,7 @@ private fun PdfPane(item: Chamber.Item) {
                     null
                 }
             }
-            if (opened == null) problem = "This PDF can't be shown here (it may be locked with its own password, or very large). Move a copy out to read it."
+            if (opened == null) problem = "Can't show this PDF here. Move it out to read it."
             doc = opened
         }
         onDispose {
@@ -522,7 +521,7 @@ internal fun NoteEditor(id: String?, onBack: () -> Unit) {
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, autoCorrectEnabled = false),
             decorationBox = { inner ->
                 Box(Modifier.fillMaxSize()) {
-                    if (text.isEmpty() && loaded) Body("Write here. The first line becomes its name.", color = p.muted, size = 17.sp)
+                    if (text.isEmpty() && loaded) Body("Write here", color = p.muted, size = 17.sp)
                     inner()
                 }
             },
