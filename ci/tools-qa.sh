@@ -170,8 +170,16 @@ log "chamber: an ordinary message just flashes"
 qa --es chamber qa
 to_morse
 shot chamber-00a-morse-box
-type_message "HE%sIS%sALIVE"
+tap_text "Type a message" || echo "   (the Morse box wasn't found)"
+sleep 1.5
+shot chamber-00b-focused
+adb shell input text "HE%sIS%sALIVE"
+sleep 1
+shot chamber-00c-text-in
+adb shell input keyevent 66
+sleep 1.2
 shot chamber-00-typed
+adb logcat -d -t 600 2>/dev/null | grep -E "DotRoute|dottools|InputMethod|KeyEvent|Back" | tail -150 > "$OUT/log-after-typing.txt" || true
 tap_text "FLASH MESSAGE"
 sleep 2
 expect_not "MOVE IN" "with no chamber, the phrase opens nothing"
@@ -257,6 +265,14 @@ adb shell "run-as $PKG ls -la no_backup/c" < /dev/null > "$OUT/chamber-files.txt
 qa --es chamber lock
 adb shell input keyevent KEYCODE_HOME
 sleep 1
+
+if [ "${QUICK:-false}" = "true" ]; then
+  echo "== quick run: stopping after the chamber"
+  adb logcat -d > "$OUT/logcat.txt" 2>&1 || true
+  grep -E "AndroidRuntime|DotRoute" "$OUT/logcat.txt" | tail -300 > "$OUT/app-log.txt" || true
+  [ "$CHAMBER_FAIL" = "1" ] && exit 1
+  exit 0
+fi
 
 log "edge panel"
 qa --es panel on

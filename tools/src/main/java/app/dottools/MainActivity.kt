@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.provider.Settings as AndroidSettings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -64,6 +65,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) open(intent) else restore(savedInstanceState.getString(STATE_ROUTE))
+        Log.d(TAG, "created, saved=${savedInstanceState?.getString(STATE_ROUTE)} route=${route.value}")
         setContent { DotToolsTheme { App() } }
     }
 
@@ -153,7 +155,10 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun App() {
         val current by route
-        val home = { route.value = Route.Home }
+        val home = {
+            Log.d(TAG, "home from ${route.value}", Throwable("who"))
+            route.value = Route.Home
+        }
         val session by Chamber.session.collectAsState()
         val offer by Chamber.offer.collectAsState()
         val pending = offer
@@ -196,5 +201,6 @@ class MainActivity : ComponentActivity() {
         const val SCREEN_PANEL = "panel"
         private const val SCREEN_STYLE = "style"
         private const val STATE_ROUTE = "route"
+        private const val TAG = "DotRoute"
     }
 }
