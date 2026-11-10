@@ -116,8 +116,9 @@ fun SunTool(env: ToolEnv) {
         if (rise == null || set == null || set <= rise) emptyList() else (rise..set step 10 * 60_000L).toList() + set
     }
     val track = remember(trackTimes, latKey, lonKey) { trackTimes.map { Sky.sunAt(it, lat, lon) } }
-    val done = trackTimes.count { it <= now }
     val sun = Sky.sunAt(now, lat, lon)
+    // The part of today's path already travelled is lit, but only while the sun is up.
+    val done = if (sun.altitude > -0.83) trackTimes.count { it <= now } else 0
     val moon = Sky.moonAt(now, lat, lon)
     val moonTimes = remember(now / 600_000L, latKey, lonKey) { Sky.moonTimes(now, lat, lon) }
     val declination = remember(latKey, lonKey) {

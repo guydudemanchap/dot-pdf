@@ -128,7 +128,7 @@ to_morse() {
   sleep 1.5
 }
 type_message() {
-  tap_text "Type a message" || true
+  tap_text "Type a message" || echo "   (the Morse box wasn't found)"
   sleep 1
   adb shell input text "$1"
   sleep 0.8
@@ -169,6 +169,7 @@ shot sun-01-scrolled
 log "chamber: an ordinary message just flashes"
 qa --es chamber qa
 to_morse
+shot chamber-00a-morse-box
 type_message "HE%sIS%sALIVE"
 shot chamber-00-typed
 tap_text "FLASH MESSAGE"
@@ -243,12 +244,16 @@ adb shell am start -W -n "$PKG/.MainActivity" >/dev/null
 sleep 2.5
 shot chamber-12-after-leaving
 expect_not "MOVE IN" "leaving the app locks the chamber"
-if adb shell run-as "$PKG" sh -c 'cat no_backup/c/* 2>/dev/null' | grep -aq "Meet at the well\|route notes\|IMG_20"; then
+adb shell "run-as $PKG sh -c 'cat no_backup/c/* 2>/dev/null'" < /dev/null > "$OUT/chamber-raw.bin" 2>/dev/null || true
+echo "   chamber files hold $(wc -c < "$OUT/chamber-raw.bin") bytes"
+if grep -aq "Meet at the well\|route notes\|IMG_20\|Sealed document\|JFIF" "$OUT/chamber-raw.bin"; then
   echo "!! something readable was found in the chamber's files"; CHAMBER_FAIL=1
 else
   echo "   ok: nothing readable in the chamber's files on disk"
 fi
-adb shell run-as "$PKG" ls -la no_backup/c > "$OUT/chamber-files.txt" 2>&1 || true
+[ "$(wc -c < "$OUT/chamber-raw.bin")" -gt 100000 ] || { echo "!! the chamber's files weren't there to inspect"; CHAMBER_FAIL=1; }
+rm -f "$OUT/chamber-raw.bin"
+adb shell "run-as $PKG ls -la no_backup/c" < /dev/null > "$OUT/chamber-files.txt" 2>&1 || true
 qa --es chamber lock
 adb shell input keyevent KEYCODE_HOME
 sleep 1
@@ -369,6 +374,7 @@ log "results"
 sleep 2
 adb logcat -d -b crash > "$OUT/crash.txt" 2>&1 || true
 adb logcat -d > "$OUT/logcat.txt" 2>&1 || true
+grep -E "AndroidRuntime|app\.dottools|ActivityTaskManager.*dottools|Config changes" "$OUT/logcat.txt" | tail -400 > "$OUT/app-log.txt" || true
 adb shell run-as "$PKG" cat files/last_crash.txt > "$OUT/last_crash.txt" 2>/dev/null || true
 adb shell dumpsys activity processes > /dev/null 2>&1 || true
 

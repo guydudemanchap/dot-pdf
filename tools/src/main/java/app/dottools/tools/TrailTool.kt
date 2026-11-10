@@ -54,7 +54,8 @@ import kotlin.math.roundToInt
 
 private fun walked(ms: Long): String {
     val s = (ms / 1000).coerceAtLeast(0)
-    return String.format(Locale.US, "%02d:%02d", s / 3600, s % 3600 / 60)
+    return if (s >= 3600) String.format(Locale.US, "%d:%02d:%02d", s / 3600, s % 3600 / 60, s % 60)
+    else String.format(Locale.US, "%02d:%02d", s / 60, s % 60)
 }
 
 /**
@@ -200,16 +201,17 @@ fun TrailTool(env: ToolEnv) {
             TrailStat("TIME", if (state.startedAt > 0L) walked(state.elapsed(now)) else "—", Modifier.weight(1f))
             TrailStat("POINTS", "${state.points.size}", Modifier.weight(1f))
         }
-        Row(Modifier.padding(bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val stopped = !state.recording && state.points.isNotEmpty()
+        Row(Modifier.padding(bottom = if (stopped) 0.dp else 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             when {
                 state.recording -> DotButton("Stop trail", Modifier.weight(1.3f), primary = true, touch = Touch.DETENT) { Trail.stop(context) }
-                state.points.isEmpty() -> DotButton("Start trail", Modifier.weight(1.3f), primary = true, touch = Touch.CONFIRM) { Trail.start(context) }
-                else -> {
-                    DotButton("Carry on", Modifier.weight(1f), primary = true, touch = Touch.CONFIRM) { Trail.resume(context) }
-                    HoldButton("Hold to clear", Modifier.weight(1f)) { Trail.clear(context) }
-                }
+                stopped -> DotButton("Carry on", Modifier.weight(1.3f), primary = true, touch = Touch.CONFIRM) { Trail.resume(context) }
+                else -> DotButton("Start trail", Modifier.weight(1.3f), primary = true, touch = Touch.CONFIRM) { Trail.start(context) }
             }
             DotButton("Save spot", Modifier.weight(1f), enabled = here != null, icon = Icons.Pin, touch = Touch.CONFIRM) { saveSpot() }
+        }
+        if (stopped) {
+            HoldButton("Hold to clear this trail", Modifier.fillMaxWidth().padding(bottom = 16.dp)) { Trail.clear(context) }
         }
     }
 }

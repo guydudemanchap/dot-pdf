@@ -4,6 +4,8 @@ import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings as AndroidSettings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -49,6 +51,8 @@ internal sealed interface Route {
 
 class MainActivity : ComponentActivity() {
     private val route = mutableStateOf<Route>(Route.Home)
+    private val awayGuard = Handler(Looper.getMainLooper())
+    private val lockIfStillAway = Runnable { Chamber.lock() }
 
     // Android's own prompt, nothing of ours on top. Afterwards the panel picks up what was allowed.
     private val ask = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -59,7 +63,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) open(intent)
+        if (savedInstanceState == null) open(intent) else restore(savedInstanceState.getString(STATE_ROUTE))
         setContent { DotToolsTheme { App() } }
     }
 
@@ -76,10 +80,41 @@ class MainActivity : ComponentActivity() {
         Trail.wake(this)
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(
+            STATE_ROUTE,
+            when (val r = route.value) {
+                Route.Home -> null
+                is Route.Tool -> r.id.name
+                Route.Panel -> SCREEN_PANEL
+                Route.Style -> SCREEN_STYLE
+            },
+        )
+    }
+
+    /** After Android rebuilds the screen (a keyboard plugged in, memory reclaimed), back to where you were. */
+    private fun restore(saved: String?) {
+        route.value = when (saved) {
+            null -> Route.Home
+            SCREEN_PANEL -> Route.Panel
+            SCREEN_STYLE -> Route.Style
+            else -> ToolId.entries.firstOrNull { it.name == saved }?.let { Route.Tool(it) } ?: Route.Home
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        awayGuard.removeCallbacks(lockIfStillAway)
+    }
+
     override fun onStop() {
         super.onStop()
         // Whatever was open behind the torch closes when the app leaves the screen.
         Chamber.leaving()
+        // Still open means one of Android's file pickers is in front. That is allowed, but not
+        // for long: if the app isn't back in three minutes, it locks anyway.
+        if (Chamber.session.value != null) awayGuard.postDelayed(lockIfStillAway, 3 * 60_000L)
     }
 
     private fun open(intent: Intent?) {
@@ -159,5 +194,7 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_TOOL = "tool"
         const val EXTRA_SCREEN = "screen"
         const val SCREEN_PANEL = "panel"
+        private const val SCREEN_STYLE = "style"
+        private const val STATE_ROUTE = "route"
     }
 }

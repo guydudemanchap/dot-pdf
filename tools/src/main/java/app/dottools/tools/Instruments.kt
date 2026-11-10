@@ -306,11 +306,11 @@ fun SunDial(
             polar(c, r * (90f - spot.altitude.toFloat().coerceIn(0f, 90f)) / 90f, spot.azimuth.toFloat())
 
         if (heading != null) {
-            // Fixed: where you face.
+            // Fixed: where you face. Inside the ring, so the letters outside it stay readable.
             val tri = Path().apply {
-                moveTo(c.x - 7f * u, c.y - r - 22f * u)
-                lineTo(c.x + 7f * u, c.y - r - 22f * u)
-                lineTo(c.x, c.y - r - 10f * u)
+                moveTo(c.x - 6f * u, c.y - r + 24f * u)
+                lineTo(c.x + 6f * u, c.y - r + 24f * u)
+                lineTo(c.x, c.y - r + 12f * u)
                 close()
             }
             drawPath(tri, p.accent)

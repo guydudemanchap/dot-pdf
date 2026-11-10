@@ -37,6 +37,8 @@ Install it the same way: tap the newest `DotTools-<number>.apk` on the Releases 
 - **Level:** flat (bubble) and edge modes, hold, set your own zero. Clicks when it is level.
 - **Scale:** real millimetres or inches. Two lines to drag, so the object needn't sit on zero. Add keeps a running total for things longer than the phone. Calibrate against a bank card.
 - **GPS:** coordinates, accuracy, altitude, speed, a dot sky plot of satellites. Copy, share, save spots.
+- **Trail:** marks where you walk as a line of dots and always shows the way back to where you started: a bearing, a distance, and an arrow that turns as you turn. Saved spots are drawn on it. Keeps recording with the screen off. GPS only, so it works with no signal and no map.
+- **Sun:** how much daylight is left, first and last light, where the sun rises and sets, and tonight's moon. Held flat, the dial's dot points at the sun, which also tells you when metal nearby is pulling the compass off. Worked out on the phone from the clock and your position.
 - **Sound:** decibels with a dot history, peak and average, ±1 dB calibration.
 - **Light:** lux with advice for reading, work and photos.
 - **Torch:** brightness levels where the phone supports them, and SOS.
@@ -46,6 +48,22 @@ Install it the same way: tap the newest `DotTools-<number>.apk` on the Releases 
 - **Timer:** turn the ring for minutes or seconds, or pick a preset. Rings through an exact alarm even with Dot Tools closed; +1 min from the notification.
 - **Stopwatch:** laps with fastest and slowest marked; keeps time while the app is closed and across a restart.
 - **Converter:** type once, see every unit at once. Length, area (with West Bengal bigha, katha, chhatak and decimal), weight (with tola and quintal), volume, temperature, speed, and lakh and crore.
+
+## Chamber
+
+A sealed space for photos, videos, files and notes, behind the torch. Nothing on any screen says it is there.
+
+- **Make one:** in Torch, set the brightness, type a phrase in the Morse box, then press and hold **Flash message**. Hold again on the next screen to seal it.
+- **Open it:** the same brightness, the same phrase, then press **Flash message**. With any other phrase or brightness the torch simply flashes the message, as it always has.
+- **Inside:** move in any file from the phone, write notes, and look at photos, videos, sound, PDFs and text without leaving. Videos play straight from their sealed form; no readable copy is made. Screenshots are blocked and the chamber does not appear in recent apps.
+- **Locks itself** when you leave the app or the screen turns off (optional), with the Lock button, with Back, or by shaking the phone (optional).
+- **A second chamber:** a different phrase makes a different chamber. Neither shows that the other exists. Up to eight.
+- **Sealed backup:** one locked file with everything in a chamber, to keep anywhere. It opens only in Dot Tools with the phrase and brightness the chamber had when the backup was made: type them in Torch, hold Flash message, and choose Bring in a sealed backup.
+- **No way back in.** Forget the phrase or its brightness, or uninstall Dot Tools, and that chamber is gone for good. A sealed backup is the only spare.
+
+How it is protected: every item is encrypted with its own key (AES-256-GCM, in 64 KB pieces). Those keys sit in an index encrypted with the chamber's master key. The master key is unwrapped only by the phrase and brightness, run through a slow function (PBKDF2, 200,000 rounds) and then through a key held in the phone's secure hardware, so files copied off the phone can't be attacked by guessing phrases on a faster computer. The chamber's files are left out of Android's cloud backup. Dot Tools has no internet permission, so nothing in it can be sent anywhere.
+
+What it does not protect against: someone who watches you type the phrase; a phone that is already compromised; originals you moved in but that were already backed up to a cloud. Removing the original after moving in asks Android to delete it, which is not a secure wipe.
 
 ## Edge panel
 
@@ -59,7 +77,11 @@ Install it the same way: tap the newest `DotTools-<number>.apk` on the Releases 
 
 ## Testing
 
-Every push runs the maths tests (pitch detection, unit tables, metronome timing) and an emulator check that opens every screen, drives the edge panel (swipe, Back, tap outside, fast switching between full-height and normal tools), fires 5,000 random taps, and fails on any crash or freeze. Screenshots land on the `qa` branch.
+Every push runs the maths tests (pitch detection, unit tables, metronome timing, the chamber's encryption, sun and moon positions against published times) and an emulator check that opens every screen, drives the edge panel (swipe, Back, tap outside, fast switching between full-height and normal tools), fires 5,000 random taps, and fails on any crash or freeze. Screenshots land on the `qa` branch.
+
+The emulator check also walks a trail by feeding positions through the emulator's GPS, and goes through the chamber the way a person would: it types a phrase into the Morse box, holds Flash message, seals a chamber, fills it, opens every viewer, locks it, checks that a different phrase opens nothing and the right one opens it again with its contents, checks that leaving the app locks it, and searches the chamber's files on disk for anything readable.
+
+Branches other than `main` get the same checks without a release (`.github/workflows/check-tools.yml`); their screenshots land on the `qa-pr` branch and their test APKs are attached to the run.
 
 ## Style
 
