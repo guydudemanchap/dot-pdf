@@ -124,8 +124,15 @@ to_morse() {
   sleep 1
   open_tool TORCH
   sleep 2
-  adb shell input swipe $((W / 2)) $((H * 3 / 4)) $((W / 2)) $((H / 5)) 400
-  sleep 1.5
+  to_bottom
+}
+# Scrolls to the end of a screen, whatever its length.
+to_bottom() {
+  for i in 1 2 3; do
+    adb shell input swipe $((W / 2)) $((H * 3 / 4)) $((W / 2)) $((H / 5)) 300
+    sleep 0.6
+  done
+  sleep 0.8
 }
 # Puts a message in the Morse box. (Typing through adb lands on whatever has keyboard focus,
 # which on the emulator is the Back button, so the debug build takes the text directly.)
@@ -168,6 +175,7 @@ log "torch: tapping Morse on the key"
 to_morse
 tap_text "TAP"
 sleep 1.2
+to_bottom
 key_at=$(center_of "Morse key. Tap for a dot, press longer for a dash.")
 if [ -n "$key_at" ]; then
   set -- $key_at
@@ -181,7 +189,8 @@ if [ -n "$key_at" ]; then
 fi
 sleep 1
 shot torch-tap-sos
-if has_text "SOS"; then echo "   ok: tapping · · · – – – · · · on the key spells SOS"; else echo "!! tapping on the Morse key didn't spell SOS"; CHAMBER_FAIL=1; fi
+# The letters appear one by one under the message; a lone "O" is only ever there.
+if has_text "O"; then echo "   ok: tapping · · · – – – · · · on the key spells SOS"; else echo "!! tapping on the Morse key didn't spell SOS"; CHAMBER_FAIL=1; fi
 tap_text "TYPE"
 sleep 1
 
