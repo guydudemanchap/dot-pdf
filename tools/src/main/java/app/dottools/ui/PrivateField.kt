@@ -52,7 +52,17 @@ fun PrivateField(
     val accent = p.accent.toArgb()
     AndroidView(
         factory = { ctx ->
-            EditText(ctx).apply {
+            QuietEditText(ctx).apply {
+                // Set once here, not on every redraw: each change makes the box lay itself out again.
+                if (Build.VERSION.SDK_INT >= 29) {
+                    textCursorDrawable = GradientDrawable().apply {
+                        setColor(accent)
+                        setSize((2 * ctx.resources.displayMetrics.density).toInt(), 1)
+                    }
+                }
+                highlightColor = (accent and 0x00FFFFFF) or 0x55000000
+                setTextColor(fg)
+                setHintTextColor(muted)
                 background = null
                 setPadding(0, 0, 0, 0)
                 typeface = ResourcesCompat.getFont(ctx, R.font.geist_regular)
@@ -98,15 +108,7 @@ fun PrivateField(
             }
         },
         update = { et ->
-            et.setTextColor(fg)
-            et.setHintTextColor(muted)
-            if (Build.VERSION.SDK_INT >= 29) {
-                et.textCursorDrawable = GradientDrawable().apply {
-                    setColor(accent)
-                    setSize((2 * et.resources.displayMetrics.density).toInt(), 1)
-                }
-            }
-            et.highlightColor = (accent and 0x00FFFFFF) or 0x55000000
+            if (et.currentTextColor != fg) et.setTextColor(fg)
             if (et.text.toString() != value) {
                 et.tag = value
                 et.setText(value)
@@ -131,4 +133,15 @@ fun PrivateBox(value: String, onValueChange: (String) -> Unit, hint: String, mod
     ) {
         PrivateField(value, onValueChange, Modifier.fillMaxWidth(), hint = hint, maxLines = 1)
     }
+}
+
+/**
+ * An EditText that only asks to be scrolled into view while you are typing in it. A plain one
+ * asks every time it redraws, and inside a scrolling screen that pulls the whole screen back to it.
+ */
+private class QuietEditText(context: android.content.Context) : EditText(context) {
+    override fun requestRectangleOnScreen(rectangle: android.graphics.Rect, immediate: Boolean): Boolean =
+        if (isFocused) super.requestRectangleOnScreen(rectangle, immediate) else false
+
+    override fun bringPointIntoView(offset: Int): Boolean = if (isFocused) super.bringPointIntoView(offset) else false
 }
