@@ -8,7 +8,9 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
+import android.media.MediaRecorder
 import java.io.ByteArrayOutputStream
+import java.io.File
 import kotlin.concurrent.thread
 import app.dottools.chamber.Chamber
 import app.dottools.data.Place
@@ -31,7 +33,7 @@ class QaReceiver : BroadcastReceiver() {
         when (what) {
             "qa" -> Chamber.qa = true
             "lock" -> Chamber.lock()
-            "fill" -> thread { fill() }
+            "fill" -> thread { fill(appContext) }
             else -> Chamber.jump.value = what
         }
     }
@@ -60,14 +62,55 @@ class QaReceiver : BroadcastReceiver() {
         return ByteArrayOutputStream().also { doc.writeTo(it); doc.close() }.toByteArray()
     }
 
-    private fun fill() {
+    /** Two seconds of moving dots, recorded as a real MP4, so sealed video playback can be tried. */
+    private fun clip(context: Context): ByteArray? {
+        val f = File(context.cacheDir, "qa-clip.mp4")
+        return try {
+            @Suppress("DEPRECATION")
+            val r = if (android.os.Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else MediaRecorder()
+            r.setVideoSource(MediaRecorder.VideoSource.SURFACE)
+            r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            r.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+            r.setVideoSize(640, 360)
+            r.setVideoFrameRate(30)
+            r.setVideoEncodingBitRate(1_500_000)
+            r.setOutputFile(f.path)
+            r.prepare()
+            r.start()
+            val surface = r.surface
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            for (frame in 0 until 60) {
+                val c = surface.lockCanvas(null)
+                c.drawColor(Color.rgb(12, 11, 10))
+                for (i in 0 until 12) {
+                    paint.color = if (i == frame % 12) Color.rgb(217, 101, 43) else Color.rgb(90, 86, 80)
+                    c.drawCircle(80f + i * 44f, 180f, 14f, paint)
+                }
+                surface.unlockCanvasAndPost(c)
+                Thread.sleep(33)
+            }
+            r.stop()
+            r.release()
+            f.readBytes()
+        } catch (_: Exception) {
+            null
+        } finally {
+            f.delete()
+        }
+    }
+
+    private fun fill(context: Context) {
         Chamber.addBytes("route notes.txt", "text/plain", "Water at the well, two hours north.\nThe ridge path is washed out; use the lower one.\n".repeat(6).toByteArray())
         Chamber.addBytes("papers.pdf", "application/pdf", pdf())
         for (i in 0 until 5) Chamber.addBytes("IMG_${2040 + i}.jpg", "image/jpeg", picture(i))
+        clip(context)?.let { Chamber.addBytes("clip.mp4", "video/mp4", it) }
         Chamber.saveNote(null, "Meet at the well\nBring the long rope and both lamps. Leave before first light.")
     }
 
+    private lateinit var appContext: Context
+
     override fun onReceive(context: Context, intent: Intent) {
+        appContext = context.applicationContext
         intent.getStringExtra("panel")?.let { v -> Settings.updatePanel { it.copy(enabled = v == "on") } }
         intent.getStringExtra("tool")?.let { name -> ToolId.entries.firstOrNull { it.name == name }?.let { PanelService.qaPick(it) } }
         if (intent.getStringExtra("open") == "1") PanelService.qaOpen()

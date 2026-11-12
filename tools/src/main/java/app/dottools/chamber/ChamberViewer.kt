@@ -164,7 +164,7 @@ internal fun Viewer(list: List<Chamber.Item>, startId: String, onBack: () -> Uni
             Box(Modifier.fillMaxSize().clipToBounds(), contentAlignment = Alignment.Center) {
                 when {
                     entry.kind == Chamber.Kind.PHOTO -> PhotoPane(entry, onTap = { chrome = !chrome }, onZoom = { z -> if (settled) zoomed = z })
-                    entry.kind == Chamber.Kind.VIDEO -> if (settled) PlayerPane(entry, video = true, onTap = { chrome = !chrome }) else Poster(entry)
+                    entry.kind == Chamber.Kind.VIDEO -> if (settled) PlayerPane(entry, video = true, controls = chrome, onTap = { chrome = !chrome }) else Poster(entry)
                     entry.kind == Chamber.Kind.AUDIO || entry.mime.startsWith("audio/") -> PlayerPane(entry, video = false)
                     entry.mime == "application/pdf" && Build.VERSION.SDK_INT >= 30 -> PdfPane(entry)
                     isText(entry) -> TextPane(entry)
@@ -296,7 +296,7 @@ private fun PhotoPane(item: Chamber.Item, onTap: () -> Unit, onZoom: (Boolean) -
 
 /** Plays a sealed video or sound file straight from its sealed pieces; no readable copy is made. */
 @Composable
-private fun PlayerPane(item: Chamber.Item, video: Boolean, onTap: () -> Unit = {}) {
+private fun PlayerPane(item: Chamber.Item, video: Boolean, controls: Boolean = true, onTap: () -> Unit = {}) {
     val p = LocalPalette.current
     var ready by remember(item.id) { mutableStateOf(false) }
     var failed by remember(item.id) { mutableStateOf(false) }
@@ -373,7 +373,7 @@ private fun PlayerPane(item: Chamber.Item, video: Boolean, onTap: () -> Unit = {
                 .weight(1f)
                 .fillMaxWidth()
                 .pointerInput(item.id) {
-                    detectTapGestures(onTap = { if (video && playing) onTap() else toggle() }, onDoubleTap = { toggle() })
+                    detectTapGestures(onTap = { if (video) onTap() else toggle() }, onDoubleTap = { toggle() })
                 },
             contentAlignment = Alignment.Center,
         ) {
@@ -412,11 +412,16 @@ private fun PlayerPane(item: Chamber.Item, video: Boolean, onTap: () -> Unit = {
                     )
                 }
                 if (!playing && video) {
+                    // Paused or not started: a big play mark in the middle, tappable.
                     Box(
-                        Modifier.size(72.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)),
+                        Modifier
+                            .size(72.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.6f))
+                            .clickable(enabled = ready) { toggle() },
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (ready) Icon(Icons.Play, "Play", tint = Color.White, modifier = Modifier.size(30.dp))
+                        if (ready) Icon(Icons.Play, null, tint = Color.White, modifier = Modifier.size(30.dp))
                         else Label("···", color = Color.White, size = 14.sp)
                     }
                 }
@@ -426,8 +431,12 @@ private fun PlayerPane(item: Chamber.Item, video: Boolean, onTap: () -> Unit = {
             DotButton(if (playing) "Pause" else "Play", Modifier.fillMaxWidth().padding(horizontal = 16.dp), primary = !playing, icon = if (playing) Icons.Hold else Icons.Play) { toggle() }
             Spacer(Modifier.height(12.dp))
         }
-        if (!failed) {
+        if (!failed && (controls || !video)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (video) {
+                    IconTap(if (playing) Icons.Hold else Icons.Play, if (playing) "Pause" else "Play") { toggle() }
+                    Spacer(Modifier.width(14.dp))
+                }
                 Num(clockText(position.toLong()), 16.sp)
                 Spacer(Modifier.weight(1f))
                 Num(clockText(duration.toLong()), 16.sp, color = p.muted)

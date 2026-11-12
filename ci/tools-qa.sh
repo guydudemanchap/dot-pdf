@@ -246,7 +246,20 @@ shot chamber-04-photo
 adb shell input swipe $((W * 4 / 5)) $((H / 2)) $((W / 5)) $((H / 2)) 250
 sleep 2
 shot chamber-04b-photo-swiped
-if has_text "2/5"; then echo "   ok: swiping moves to the next photo"; else echo "!! swiping didn't move to the next photo"; CHAMBER_FAIL=1; fi
+if has_text "3/6"; then echo "   ok: swiping moves to the next photo"; else echo "!! swiping didn't move to the next photo"; CHAMBER_FAIL=1; fi
+
+log "chamber: a sealed video plays, pauses and plays again"
+qa --es chamber VIDEO
+sleep 4
+shot chamber-04v-video-playing
+if has_text "Pause"; then echo "   ok: the video plays, with a pause button"; else echo "!! the video didn't start, or has no pause button"; CHAMBER_FAIL=1; fi
+tap_text "Pause"
+sleep 1.5
+shot chamber-04w-video-paused
+if has_text "Play"; then echo "   ok: pause works"; else echo "!! pause didn't pause"; CHAMBER_FAIL=1; fi
+tap_text "Play"
+sleep 1.5
+if has_text "Pause"; then echo "   ok: and it plays again"; else echo "!! it didn't play again"; CHAMBER_FAIL=1; fi
 
 log "chamber: the camera takes a photo straight in"
 adb shell pm grant "$PKG" android.permission.CAMERA >/dev/null 2>&1 || true
