@@ -918,9 +918,9 @@ fun ChamberSetup() {
                     val level = key.level
                     val wpm = key.wpm
                     scope.launch {
-                        val problem = withContext(Dispatchers.IO) { Chamber.create(phrase, level, wpm) }
+                        val problem = withContext(Dispatchers.IO) { Chamber.setup(phrase, level, wpm) }
                         working = false
-                        if (problem == null) Chamber.finishSetup() else said = problem
+                        if (problem != null) said = problem
                     }
                 }
                 DotButton("Skip", Modifier.fillMaxWidth(), enabled = !working) { Chamber.finishSetup() }

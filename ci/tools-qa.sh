@@ -80,7 +80,7 @@ shot 00-setup
 expect "HOLD TO SEAL" "the first launch offers the one-time setup"
 type_message "HE_IS_ALIVE"
 hold_text "HOLD TO SEAL" 2200
-sleep 4
+sleep 9
 shot 00b-sealed
 expect "MOVE IN" "sealing at setup opens the new chamber"
 qa --es chamber lock

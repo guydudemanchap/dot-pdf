@@ -151,6 +151,16 @@ object Chamber {
     }
 
     /**
+     * The one-time setup's seal: makes the first chamber and ends the setup in one step, before the
+     * screen changes to the open chamber (which would cancel anything the setup screen still had to do).
+     */
+    fun setup(phrase: String, level: Int, wpm: Int): String? {
+        val problem = create(phrase, level, wpm)
+        if (problem == null) finishSetup()
+        return problem
+    }
+
+    /**
      * Ends the one-time setup, chamber made or skipped. Either way the key file now exists, so its
      * presence on a phone says nothing about whether a chamber was ever made.
      */
