@@ -62,7 +62,7 @@ class QaReceiver : BroadcastReceiver() {
         return ByteArrayOutputStream().also { doc.writeTo(it); doc.close() }.toByteArray()
     }
 
-    /** Two seconds of moving dots, recorded as a real MP4, so sealed video playback can be tried. */
+    /** Eight seconds of moving dots, recorded as a real MP4, so sealed video playback can be tried. */
     private fun clip(context: Context): ByteArray? {
         val f = File(context.cacheDir, "qa-clip.mp4")
         return try {
@@ -79,7 +79,7 @@ class QaReceiver : BroadcastReceiver() {
             r.start()
             val surface = r.surface
             val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-            for (frame in 0 until 60) {
+            for (frame in 0 until 240) {
                 val c = surface.lockCanvas(null)
                 c.drawColor(Color.rgb(12, 11, 10))
                 for (i in 0 until 12) {

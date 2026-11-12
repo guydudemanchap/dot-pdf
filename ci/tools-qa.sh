@@ -250,7 +250,7 @@ if has_text "3/6"; then echo "   ok: swiping moves to the next photo"; else echo
 
 log "chamber: a sealed video plays, pauses and plays again"
 qa --es chamber VIDEO
-sleep 4
+sleep 2.5
 shot chamber-04v-video-playing
 if has_text "Pause"; then echo "   ok: the video plays, with a pause button"; else echo "!! the video didn't start, or has no pause button"; CHAMBER_FAIL=1; fi
 tap_text "Pause"
