@@ -182,6 +182,9 @@ class Keyring(private val file: File, private val binder: Binder, private val it
         /** A phrase and a brightness as one secret. The phrase is reduced to what Morse can send. */
         fun secret(phrase: String, level: Int): String = Morse.normalize(phrase) + "\u0000" + level
 
+        /** The same, with the Morse speed (words per minute) as a third part of the key. */
+        fun secret(phrase: String, level: Int, wpm: Int): String = secret(phrase, level) + "\u0000" + wpm
+
         /** PBKDF2-HMAC-SHA256: slow on purpose, so each guess costs real time. */
         fun stretch(secret: String, salt: ByteArray, iterations: Int): ByteArray {
             val spec = PBEKeySpec(secret.toCharArray(), salt, iterations, 256)

@@ -15,6 +15,21 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.rememberUpdatedState
+import app.dottools.ui.PrivateField
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -99,12 +114,20 @@ private fun isText(item: Chamber.Item): Boolean =
     item.mime.startsWith("text/") || item.mime in setOf("application/json", "application/xml") ||
         item.name.substringAfterLast('.', "").lowercase() in setOf("txt", "md", "csv", "json", "log", "xml")
 
-/** One item, shown inside the chamber. Nothing is handed to another app unless it is moved out. */
+/**
+ * Items shown inside the chamber. Photos and videos swipe from one to the next; a tap hides
+ * everything but the picture. Nothing is handed to another app unless it is moved out.
+ */
 @Composable
-internal fun Viewer(item: Chamber.Item, all: List<Chamber.Item>, onBack: () -> Unit, onGo: (String) -> Unit) {
+internal fun Viewer(list: List<Chamber.Item>, startId: String, onBack: () -> Unit) {
     val p = LocalPalette.current
     val scope = rememberCoroutineScope()
     val (said, say) = rememberSaid()
+    val start = list.indexOfFirst { it.id == startId }.coerceAtLeast(0)
+    val pager = rememberPagerState(initialPage = start) { list.size }
+    val item = list[pager.currentPage.coerceIn(0, list.lastIndex)]
+    var chrome by remember { mutableStateOf(true) }
+    var zoomed by remember { mutableStateOf(false) }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
         Chamber.away = false
         if (uri != null) scope.launch {
@@ -112,59 +135,91 @@ internal fun Viewer(item: Chamber.Item, all: List<Chamber.Item>, onBack: () -> U
             say(if (ok) "Copied out." else "Couldn't save there.")
         }
     }
-    val media = item.kind == Chamber.Kind.PHOTO || item.kind == Chamber.Kind.VIDEO
-    val row = if (media) all.filter { it.kind == Chamber.Kind.PHOTO || it.kind == Chamber.Kind.VIDEO } else emptyList()
-    val at = row.indexOfFirst { it.id == item.id }
+    val media = item.isMedia()
 
-    Column(Modifier.fillMaxSize()) {
-        ScreenHeader(item.name, onBack)
-        Box(Modifier.weight(1f).fillMaxWidth().clipToBounds(), contentAlignment = Alignment.Center) {
-            when {
-                item.kind == Chamber.Kind.PHOTO -> PhotoPane(item)
-                item.kind == Chamber.Kind.VIDEO -> PlayerPane(item, video = true)
-                item.mime.startsWith("audio/") -> PlayerPane(item, video = false)
-                item.mime == "application/pdf" && Build.VERSION.SDK_INT >= 30 -> PdfPane(item)
-                isText(item) -> TextPane(item)
-                else -> Column(
-                    Modifier.padding(32.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    Icon(Icons.Doc, null, tint = p.muted, modifier = Modifier.size(40.dp))
-                    Label(sizeText(item.size), color = p.fg)
-                    Body(
-                        "Move it out to open it.",
-                        color = p.muted, size = 14.sp,
-                    )
+    Column(Modifier.fillMaxSize().background(if (media) Color.Black else p.bg)) {
+        AnimatedVisibility(chrome || !media, enter = fadeIn(), exit = fadeOut()) {
+            Row(
+                Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconTap(Icons.Back, "Back", onClick = onBack)
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Label(item.name, color = p.fg, size = 12.sp)
+                    Label(if (item.kind == Chamber.Kind.NOTE) dayText(item.added) else "${sizeText(item.size)} · ${dayText(item.added)}", size = 10.sp)
+                }
+                if (list.size > 1) Num("${pager.currentPage + 1}/${list.size}", 16.sp, color = p.muted)
+            }
+        }
+        HorizontalPager(
+            state = pager,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            userScrollEnabled = !zoomed && list.size > 1,
+            key = { list[it].id },
+            beyondViewportPageCount = 1,
+        ) { page ->
+            val entry = list[page]
+            val settled = pager.settledPage == page
+            Box(Modifier.fillMaxSize().clipToBounds(), contentAlignment = Alignment.Center) {
+                when {
+                    entry.kind == Chamber.Kind.PHOTO -> PhotoPane(entry, onTap = { chrome = !chrome }, onZoom = { z -> if (settled) zoomed = z })
+                    entry.kind == Chamber.Kind.VIDEO -> if (settled) PlayerPane(entry, video = true, onTap = { chrome = !chrome }) else Poster(entry)
+                    entry.kind == Chamber.Kind.AUDIO || entry.mime.startsWith("audio/") -> PlayerPane(entry, video = false)
+                    entry.mime == "application/pdf" && Build.VERSION.SDK_INT >= 30 -> PdfPane(entry)
+                    isText(entry) -> TextPane(entry)
+                    else -> Column(
+                        Modifier.padding(32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Icon(Icons.Doc, null, tint = p.muted, modifier = Modifier.size(40.dp))
+                        Label(sizeText(entry.size), color = p.fg)
+                        Body("Move it out to open it.", color = p.muted, size = 14.sp)
+                    }
                 }
             }
         }
-        if (said != null) Body(said, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = p.accent, size = 13.sp)
-        Hairline()
-        if (row.size > 1 && at >= 0) {
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconTap(Icons.Back, "Previous") { onGo(row[(at - 1 + row.size) % row.size].id) }
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { Label("${at + 1} OF ${row.size}", color = p.fg) }
-                IconTap(Icons.Next, "Next") { onGo(row[(at + 1) % row.size].id) }
-            }
-        }
-        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            DotButton("Move out", Modifier.weight(1f), icon = Icons.OpenOut) {
-                Chamber.away = true
-                exporter.launch(item.name)
-            }
-            HoldButton("Hold to delete", Modifier.weight(1f)) {
-                scope.launch {
-                    withContext(Dispatchers.IO) { Chamber.delete(item) }
-                    onBack()
+        if (said != null) Label(said, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = p.accent)
+        AnimatedVisibility(chrome || !media, enter = fadeIn(), exit = fadeOut()) {
+            Row(
+                Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                DotButton("Move out", Modifier.weight(1f), icon = Icons.OpenOut) {
+                    Chamber.away = true
+                    exporter.launch(item.name)
+                }
+                HoldButton("Hold to delete", Modifier.weight(1f)) {
+                    val gone = item
+                    scope.launch {
+                        withContext(Dispatchers.IO) { Chamber.delete(gone) }
+                        if (list.size <= 1) onBack()
+                    }
                 }
             }
         }
     }
 }
 
+/** A video's first frame with a play mark, while it isn't the one on screen. */
 @Composable
-private fun PhotoPane(item: Chamber.Item) {
+private fun Poster(item: Chamber.Item) {
+    val thumb = rememberThumb(item)
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        thumb?.let { Image(it, item.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+        Box(Modifier.size(72.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
+            Icon(Icons.Play, "Play", tint = Color.White, modifier = Modifier.size(30.dp))
+        }
+    }
+}
+
+/**
+ * A photo that pinches and double-taps to zoom. One finger on an unzoomed photo is left alone,
+ * so the swipe to the next one still works; once zoomed, one finger moves around the photo.
+ */
+@Composable
+private fun PhotoPane(item: Chamber.Item, onTap: () -> Unit, onZoom: (Boolean) -> Unit) {
     val p = LocalPalette.current
     val small = rememberThumb(item)
     val full by produceState<ImageBitmap?>(null, item.id) {
@@ -172,46 +227,76 @@ private fun PhotoPane(item: Chamber.Item) {
     }
     var scale by remember(item.id) { mutableFloatStateOf(1f) }
     var offset by remember(item.id) { mutableStateOf(Offset.Zero) }
+    val tap by rememberUpdatedState(onTap)
+    val zoom by rememberUpdatedState(onZoom)
+    LaunchedEffect(scale > 1f) { zoom(scale > 1f) }
+    DisposableEffect(item.id) { onDispose { zoom(false) } }
     val shown = full ?: small
     if (shown == null) {
         Label("OPENING", color = p.muted)
         return
     }
-    Image(
-        shown, item.name,
-        Modifier
-            .fillMaxSize()
-            .pointerInput(item.id) {
-                detectTapGestures(onDoubleTap = {
-                    if (scale > 1f) {
-                        scale = 1f
-                        offset = Offset.Zero
-                    } else {
-                        scale = 2.5f
-                    }
-                })
-            }
-            .pointerInput(item.id) {
-                detectTransformGestures { _, pan, zoom, _ ->
-                    scale = (scale * zoom).coerceIn(1f, 6f)
-                    val reach = Offset(size.width * (scale - 1f) / 2f, size.height * (scale - 1f) / 2f)
-                    val moved = offset + pan
-                    offset = Offset(moved.x.coerceIn(-reach.x, reach.x), moved.y.coerceIn(-reach.y, reach.y))
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val w = constraints.maxWidth.toFloat()
+        val h = constraints.maxHeight.toFloat()
+        fun clamp(o: Offset, s: Float): Offset {
+            val rx = w * (s - 1f) / 2f
+            val ry = h * (s - 1f) / 2f
+            return Offset(o.x.coerceIn(-rx, rx), o.y.coerceIn(-ry, ry))
+        }
+        Image(
+            shown, item.name,
+            Modifier
+                .fillMaxSize()
+                .pointerInput(item.id) {
+                    detectTapGestures(
+                        onTap = { tap() },
+                        onDoubleTap = { at ->
+                            if (scale > 1f) {
+                                scale = 1f
+                                offset = Offset.Zero
+                            } else {
+                                scale = 2.5f
+                                offset = clamp(Offset((w / 2f - at.x) * 1.5f, (h / 2f - at.y) * 1.5f), 2.5f)
+                            }
+                        },
+                    )
                 }
-            }
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                translationX = offset.x
-                translationY = offset.y
-            },
-        contentScale = ContentScale.Fit,
-    )
+                .pointerInput(item.id) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        do {
+                            val ev = awaitPointerEvent()
+                            val fingers = ev.changes.count { it.pressed }
+                            if (fingers >= 2) {
+                                scale = (scale * ev.calculateZoom()).coerceIn(1f, 6f)
+                                offset = clamp(offset + ev.calculatePan(), scale)
+                                ev.changes.forEach { it.consume() }
+                            } else if (scale > 1.01f) {
+                                offset = clamp(offset + ev.calculatePan(), scale)
+                                ev.changes.forEach { it.consume() }
+                            }
+                        } while (ev.changes.any { it.pressed })
+                        if (scale < 1.01f) {
+                            scale = 1f
+                            offset = Offset.Zero
+                        }
+                    }
+                }
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = offset.x
+                    translationY = offset.y
+                },
+            contentScale = ContentScale.Fit,
+        )
+    }
 }
 
 /** Plays a sealed video or sound file straight from its sealed pieces; no readable copy is made. */
 @Composable
-private fun PlayerPane(item: Chamber.Item, video: Boolean) {
+private fun PlayerPane(item: Chamber.Item, video: Boolean, onTap: () -> Unit = {}) {
     val p = LocalPalette.current
     var ready by remember(item.id) { mutableStateOf(false) }
     var failed by remember(item.id) { mutableStateOf(false) }
@@ -261,6 +346,7 @@ private fun PlayerPane(item: Chamber.Item, video: Boolean) {
     LaunchedEffect(playing) {
         while (playing) {
             try { position = player.currentPosition } catch (_: Exception) { }
+            Chamber.touch()
             delay(200)
         }
     }
@@ -286,7 +372,9 @@ private fun PlayerPane(item: Chamber.Item, video: Boolean) {
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { toggle() },
+                .pointerInput(item.id) {
+                    detectTapGestures(onTap = { if (video && playing) onTap() else toggle() }, onDoubleTap = { toggle() })
+                },
             contentAlignment = Alignment.Center,
         ) {
             if (failed) {
@@ -295,6 +383,12 @@ private fun PlayerPane(item: Chamber.Item, video: Boolean) {
                     Modifier.padding(32.dp), color = p.muted, size = 14.sp,
                 )
             } else {
+                if (!video) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                        Icon(Icons.Mic, null, tint = if (playing) p.accent else p.muted, modifier = Modifier.size(36.dp))
+                        Num(clockText(position.toLong()), 44.sp)
+                    }
+                }
                 if (video) {
                     AndroidView(
                         factory = { context ->
@@ -317,7 +411,7 @@ private fun PlayerPane(item: Chamber.Item, video: Boolean) {
                         modifier = Modifier.fillMaxWidth().aspectRatio(shape, matchHeightConstraintsFirst = shape < 0.7f),
                     )
                 }
-                if (!playing) {
+                if (!playing && video) {
                     Box(
                         Modifier.size(72.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)),
                         contentAlignment = Alignment.Center,
@@ -327,6 +421,10 @@ private fun PlayerPane(item: Chamber.Item, video: Boolean) {
                     }
                 }
             }
+        }
+        if (!failed && !video) {
+            DotButton(if (playing) "Pause" else "Play", Modifier.fillMaxWidth().padding(horizontal = 16.dp), primary = !playing, icon = if (playing) Icons.Hold else Icons.Play) { toggle() }
+            Spacer(Modifier.height(12.dp))
         }
         if (!failed) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -466,7 +564,7 @@ private fun TextPane(item: Chamber.Item) {
 
 // ---------------------------------------------------------------- notes
 
-/** A note written and kept inside the chamber. It saves itself as you type. */
+/** A note written and kept inside the chamber. It saves itself as you type; the keyboard learns none of it. */
 @Composable
 internal fun NoteEditor(id: String?, onBack: () -> Unit) {
     val p = LocalPalette.current
@@ -499,6 +597,7 @@ internal fun NoteEditor(id: String?, onBack: () -> Unit) {
     // Saved a moment after each pause in typing, so locking in a hurry loses almost nothing.
     LaunchedEffect(text, loaded) {
         if (!loaded || text == saved) return@LaunchedEffect
+        Chamber.touch()
         delay(700)
         flush()
     }
@@ -512,20 +611,19 @@ internal fun NoteEditor(id: String?, onBack: () -> Unit) {
 
     Column(Modifier.fillMaxSize().imePadding()) {
         ScreenHeader("NOTE", onBack = { finish() })
-        BasicTextField(
-            value = text,
-            onValueChange = { if (loaded) text = it },
-            modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp),
-            textStyle = TextStyle(fontFamily = GeistFamily, fontSize = 17.sp, lineHeight = 25.sp, color = p.fg),
-            cursorBrush = SolidColor(p.accent),
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, autoCorrectEnabled = false),
-            decorationBox = { inner ->
-                Box(Modifier.fillMaxSize()) {
-                    if (text.isEmpty() && loaded) Body("Write here", color = p.muted, size = 17.sp)
-                    inner()
-                }
-            },
-        )
+        if (loaded) {
+            PrivateField(
+                text, { text = it },
+                Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp),
+                hint = "Write here",
+                caps = false,
+                multiLine = true,
+                sizeSp = 17f,
+                maxLength = 200_000,
+            )
+        } else {
+            Spacer(Modifier.weight(1f))
+        }
         Hairline()
         Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             DotButton("Done", Modifier.weight(1f), primary = true) { finish() }
@@ -545,4 +643,17 @@ internal fun NoteEditor(id: String?, onBack: () -> Unit) {
             }
         }
     }
+}
+
+/** A short line that clears itself after a few seconds. */
+@Composable
+internal fun rememberSaid(): Pair<String?, (String?) -> Unit> {
+    var said by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(said) {
+        if (said != null) {
+            delay(3500)
+            said = null
+        }
+    }
+    return said to { said = it }
 }

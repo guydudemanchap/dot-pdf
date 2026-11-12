@@ -37,6 +37,17 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.IntOffset
 import app.dottools.chamber.Chamber
+import app.dottools.data.Settings
+import app.dottools.ui.PrivateField
+import app.dottools.ui.SmallCorner
+import android.os.SystemClock
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.platform.LocalFocusManager
+import kotlinx.coroutines.delay
 import app.dottools.core.Morse
 import app.dottools.core.Signal
 import app.dottools.ui.Card
@@ -386,13 +397,17 @@ private fun SlideForSos(active: Boolean, onActivate: () -> Unit, onStop: () -> U
     }
 }
 
-/** Type in English; it becomes light. The letter being sent lights up as it goes. */
+/**
+ * Type in English, or tap it in Morse on a key; either way it becomes light. The letter being
+ * sent lights up as it goes. The box is private: the keyboard learns nothing typed into it.
+ */
 @Composable
 private fun MorseCard(sending: Boolean, pos: Int) {
     val p = LocalPalette.current
     var message by rememberSaveable { mutableStateOf("") }
     var wpm by rememberSaveable { mutableIntStateOf(8) }
     var loop by rememberSaveable { mutableStateOf(false) }
+    val tapping by Settings.morseTap.collectAsState()
     val injected by Chamber.qaMessage.collectAsState()
     LaunchedEffect(injected) {
         injected?.let {
@@ -404,6 +419,7 @@ private fun MorseCard(sending: Boolean, pos: Int) {
     val level by Torch.level.collectAsState()
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
     // A message is checked against what the torch is keeping before it is flashed. Phones that
     // keep nothing skip the check entirely, so an ordinary message starts at once.
     var checking by remember { mutableStateOf(false) }
@@ -416,19 +432,22 @@ private fun MorseCard(sending: Boolean, pos: Int) {
         }
         val typed = message
         val at = level
+        val speed = wpm
         checking = true
         scope.launch {
-            val opened = withContext(Dispatchers.IO) { Chamber.knock(typed, at) }
+            val opened = withContext(Dispatchers.IO) { Chamber.knock(typed, at, speed) }
             checking = false
             when {
                 opened -> {
                     message = ""
+                    focus.clearFocus(force = true)
                     keyboard?.hide()
                 }
                 held -> {
                     message = ""
+                    focus.clearFocus(force = true)
                     keyboard?.hide()
-                    Chamber.offer.value = Chamber.Offer(typed, at)
+                    Chamber.offer.value = Chamber.Offer(typed, at, speed)
                 }
                 else -> flash()
             }
@@ -437,26 +456,34 @@ private fun MorseCard(sending: Boolean, pos: Int) {
     val skipped = message.isNotBlank() && message.uppercase().count { !it.isWhitespace() } > text.count { it != ' ' }
     val list = rememberLazyListState()
     LaunchedEffect(pos, sending) { if (sending && pos >= 0) list.animateScrollToItem(maxOf(0, pos - 2)) }
+    LaunchedEffect(text.length, sending) { if (!sending && text.isNotEmpty()) list.animateScrollToItem(text.length - 1) }
 
     Card {
-        BasicTextField(
-            value = message,
-            onValueChange = { message = it.take(120) },
-            modifier = Modifier.fillMaxWidth(),
-            textStyle = TextStyle(fontFamily = GeistFamily, fontSize = 18.sp, color = p.fg),
-            cursorBrush = SolidColor(p.accent),
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false, imeAction = ImeAction.Done),
-            maxLines = 3,
-            decorationBox = { inner ->
-                Box(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                    if (message.isEmpty()) Body("Type a message", color = p.muted, size = 18.sp)
-                    inner()
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                if (tapping) {
+                    Text(
+                        message.ifEmpty { " " },
+                        style = TextStyle(fontFamily = GeistFamily, fontSize = 18.sp, color = p.fg),
+                        maxLines = 3,
+                    )
+                    if (message.isEmpty()) Body("Tap a message", color = p.muted, size = 18.sp)
+                } else {
+                    PrivateField(message, { message = it }, Modifier.fillMaxWidth(), hint = "Type a message")
                 }
-            },
-        )
+            }
+            Spacer(Modifier.width(10.dp))
+            Segmented(listOf(false to "Type", true to "Tap"), tapping, Modifier.width(132.dp)) { on ->
+                if (on) {
+                    focus.clearFocus(force = true)
+                    keyboard?.hide()
+                }
+                Settings.setMorseTap(on)
+            }
+        }
         Hairline(Modifier.padding(vertical = 10.dp))
         if (text.isEmpty()) {
-            Label("THE CODE APPEARS HERE AS YOU TYPE")
+            Label(if (tapping) "SHORT TAP · LONG PRESS –" else "THE CODE APPEARS HERE AS YOU TYPE")
         } else {
             LazyRow(state = list, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 itemsIndexed(text.toList()) { i, c ->
@@ -472,6 +499,14 @@ private fun MorseCard(sending: Boolean, pos: Int) {
             }
         }
         if (skipped) Label("SOME CHARACTERS CAN'T BE SENT AND ARE SKIPPED", Modifier.padding(top = 8.dp), color = p.accent, size = 9.sp)
+        if (tapping) {
+            Spacer(Modifier.height(14.dp))
+            MorseKey(
+                onLetter = { c -> if (message.length < 120) message += c },
+                onSpace = { if (message.isNotEmpty() && !message.endsWith(" ")) message += " " },
+                onDelete = { message = message.dropLast(1) },
+            )
+        }
         Spacer(Modifier.height(14.dp))
         Segmented(listOf(5 to "Slow", 8 to "Normal", 12 to "Fast"), wpm, Modifier.fillMaxWidth()) { wpm = it }
         SettingRow("Repeat until stopped") { DotSwitch(loop, "Repeat until stopped") { loop = it } }
@@ -485,6 +520,131 @@ private fun MorseCard(sending: Boolean, pos: Int) {
             onLongClick = if (sending || text.isEmpty()) null else ({ send(held = true) }),
         ) {
             if (sending) Torch.stopSignal() else send(held = false)
+        }
+    }
+}
+
+/** Longer than this is a dash. Generous, for people still learning. */
+private const val DASH_MS = 240L
+
+/** A pause this long ends the letter. */
+private const val LETTER_GAP_MS = 850L
+
+/**
+ * A Morse key: tap for a dot, press longer for a dash. The pattern so far shows above the key;
+ * after a short pause it becomes a letter. The torch stays dark while you tap, so nobody watching
+ * the light can read along.
+ */
+@Composable
+private fun MorseKey(onLetter: (Char) -> Unit, onSpace: () -> Unit, onDelete: () -> Unit) {
+    val p = LocalPalette.current
+    val view = LocalView.current
+    var pending by remember { mutableStateOf("") }
+    var pressedAt by remember { mutableLongStateOf(0L) }
+    var held by remember { mutableLongStateOf(0L) }
+    var chart by rememberSaveable { mutableStateOf(false) }
+    val letter by rememberUpdatedState(onLetter)
+
+    fun commit() {
+        if (pending.isEmpty()) return
+        val c = Morse.letter(pending)
+        if (c != null) {
+            Haptics.play(view, Touch.CLICK)
+            letter(c)
+        } else {
+            Haptics.play(view, Touch.REJECT)
+        }
+        pending = ""
+    }
+    // A pause after the last mark closes the letter.
+    LaunchedEffect(pending, pressedAt) {
+        if (pending.isNotEmpty() && pressedAt == 0L) {
+            delay(LETTER_GAP_MS)
+            commit()
+        }
+    }
+    // While pressed, show whether letting go now would make a dot or a dash.
+    LaunchedEffect(pressedAt) {
+        while (pressedAt != 0L) {
+            held = SystemClock.uptimeMillis() - pressedAt
+            delay(16)
+        }
+        held = 0L
+    }
+    val down = pressedAt != 0L
+    val dashSoFar = down && held >= DASH_MS
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.fillMaxWidth().height(28.dp), contentAlignment = Alignment.Center) {
+            val shown = (pending + if (down) (if (dashSoFar) "-" else ".") else "")
+                .replace('.', '·').replace('-', '–')
+            val guess = Morse.letter(pending)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(shown.ifEmpty { " " }, style = numStyle(24.sp, p.accent))
+                if (!down && guess != null) {
+                    Spacer(Modifier.width(12.dp))
+                    Text(guess.toString(), style = numStyle(20.sp, p.muted))
+                }
+            }
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(96.dp)
+                .clip(SmallCorner)
+                .background(if (down) p.accent.copy(alpha = 0.16f) else p.raise)
+                .border(1.dp, if (down) p.accent else p.line, SmallCorner)
+                .semantics { contentDescription = "Morse key. Tap for a dot, press longer for a dash." }
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown().consume()
+                        pressedAt = SystemClock.uptimeMillis()
+                        do {
+                            val ev = awaitPointerEvent()
+                            ev.changes.forEach { it.consume() }
+                        } while (ev.changes.any { it.pressed })
+                        val length = SystemClock.uptimeMillis() - pressedAt
+                        pressedAt = 0L
+                        val dash = length >= DASH_MS
+                        Haptics.play(view, if (dash) Touch.DETENT else Touch.TICK)
+                        if (pending.length < 7) pending += if (dash) "-" else "."
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            // A dot that stretches into a dash as you hold.
+            val w = if (dashSoFar) 44.dp else 14.dp
+            Box(Modifier.size(width = w, height = 14.dp).clip(CircleShape).background(if (down) p.accent else p.dim))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DotButton("Space", Modifier.weight(1f)) {
+                commit()
+                onSpace()
+            }
+            DotButton("Delete", Modifier.weight(1f)) {
+                if (pending.isNotEmpty()) pending = "" else onDelete()
+            }
+            DotButton(if (chart) "Hide" else "Codes", Modifier.weight(1f)) { chart = !chart }
+        }
+        if (chart) MorseChart()
+    }
+}
+
+/** Every letter and digit with its code, six to a row. */
+@Composable
+private fun MorseChart() {
+    val p = LocalPalette.current
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+        Morse.chart.chunked(6).forEach { row ->
+            Row(Modifier.fillMaxWidth()) {
+                row.forEach { (c, code) ->
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(c.toString(), style = numStyle(15.sp, p.fg))
+                        Label(code.replace('.', '·').replace('-', '–'), color = p.muted, size = 10.sp)
+                    }
+                }
+                repeat(6 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
         }
     }
 }

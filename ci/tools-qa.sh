@@ -104,11 +104,11 @@ ui_dump() {
   done
   return 1
 }
-has_text() { ui_dump && grep -qF "text=\"$1\"" "$OUT/ui.xml"; }
+has_text() { ui_dump && grep -qF -e "text=\"$1\"" -e "content-desc=\"$1\"" "$OUT/ui.xml"; }
 center_of() {
   ui_dump || return 1
   local b
-  b=$(grep -F "text=\"$1\"" "$OUT/ui.xml" | head -1 | grep -oE 'bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' | grep -oE '[0-9]+' | tr '\n' ' ')
+  b=$( { grep -F "text=\"$1\"" "$OUT/ui.xml"; grep -F "content-desc=\"$1\"" "$OUT/ui.xml"; } | head -1 | grep -oE 'bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' | grep -oE '[0-9]+' | tr '\n' ' ')
   [ -n "$b" ] || return 1
   set -- $b
   echo "$(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))"
@@ -164,6 +164,27 @@ adb shell input swipe $((W / 2)) $((H * 3 / 4)) $((W / 2)) $((H / 4)) 400
 sleep 1.5
 shot sun-01-scrolled
 
+log "torch: tapping Morse on the key"
+to_morse
+tap_text "TAP"
+sleep 1.2
+key_at=$(center_of "Morse key. Tap for a dot, press longer for a dash.")
+if [ -n "$key_at" ]; then
+  set -- $key_at
+  for letter in "..." "---" "..."; do
+    for (( k=0; k<${#letter}; k++ )); do
+      if [ "${letter:$k:1}" = "." ]; then adb shell input tap $1 $2; else adb shell input swipe $1 $2 $1 $2 520; fi
+      sleep 0.2
+    done
+    sleep 1.4
+  done
+fi
+sleep 1
+shot torch-tap-sos
+if has_text "SOS"; then echo "   ok: tapping · · · – – – · · · on the key spells SOS"; else echo "!! tapping on the Morse key didn't spell SOS"; CHAMBER_FAIL=1; fi
+tap_text "TYPE"
+sleep 1
+
 log "chamber: an ordinary message just flashes"
 qa --es chamber qa
 to_morse
@@ -174,7 +195,7 @@ ui_dump && cp "$OUT/ui.xml" "$OUT/ui-morse.xml"
 grep -F 'text="FLASH MESSAGE"' "$OUT/ui.xml" | head -3 | cut -c1-600
 tap_text "FLASH MESSAGE"
 sleep 2
-expect_not "MOVE IN" "with no chamber, the phrase opens nothing"
+expect_not "FROM PHONE" "with no chamber, the phrase opens nothing"
 
 log "chamber: holding Flash message offers to make one"
 adb shell input keyevent KEYCODE_HOME
@@ -188,7 +209,7 @@ expect "NEW CHAMBER" "holding Flash message with a phrase shows the offer"
 hold_text "HOLD TO SEAL A NEW CHAMBER" 2200
 sleep 4
 shot chamber-02-empty
-expect "MOVE IN" "holding to seal opens a new, empty chamber"
+expect "FROM PHONE" "holding to seal opens a new, empty chamber"
 
 log "chamber: contents and every viewer"
 qa --es chamber fill
@@ -199,6 +220,56 @@ shot chamber-03-list
 qa --es chamber PHOTO
 sleep 3
 shot chamber-04-photo
+adb shell input swipe $((W * 4 / 5)) $((H / 2)) $((W / 5)) $((H / 2)) 250
+sleep 2
+shot chamber-04b-photo-swiped
+if has_text "2/5"; then echo "   ok: swiping moves to the next photo"; else echo "!! swiping didn't move to the next photo"; CHAMBER_FAIL=1; fi
+
+log "chamber: the camera takes a photo straight in"
+adb shell pm grant "$PKG" android.permission.CAMERA >/dev/null 2>&1 || true
+adb shell pm grant "$PKG" android.permission.RECORD_AUDIO >/dev/null 2>&1 || true
+qa --es chamber camera
+sleep 6
+shot chamber-04c-camera
+tap_text "Take photo"
+sleep 5
+shot chamber-04d-camera-taken
+qa --es chamber list
+sleep 1.5
+if has_text "06"; then echo "   ok: the photo from the camera is in the chamber"; else echo "!! the camera's photo didn't arrive"; CHAMBER_FAIL=1; fi
+
+log "chamber: a voice note"
+qa --es chamber voice
+sleep 2
+tap_text "Record"
+sleep 4
+shot chamber-04e-recording
+tap_text "Stop recording"
+sleep 3
+shot chamber-04f-recorded
+qa --es chamber list
+sleep 1.5
+shot chamber-04g-list-after
+if has_text "AUDIO"; then echo "   ok: the voice note is in the chamber"; else echo "   (no voice note: the emulator has no microphone)"; fi
+
+log "chamber: choosing several"
+qa --es chamber list
+sleep 1.5
+c=$(center_of "IMG_2042.jpg") || c=""
+if [ -n "$c" ]; then
+  set -- $c
+  adb shell input swipe $1 $2 $1 $2 900
+  sleep 0.8
+  set -- $(center_of "IMG_2041.jpg")
+  [ -n "${1:-}" ] && adb shell input tap $1 $2
+  sleep 1.2
+  shot chamber-04h-selecting
+  if has_text "SELECTED"; then echo "   ok: holding a photo starts choosing several"; else echo "!! holding a photo didn't start choosing"; CHAMBER_FAIL=1; fi
+  adb shell input keyevent KEYCODE_BACK
+  sleep 1
+else
+  echo "   (photo tiles not found by name)"
+fi
 qa --es chamber pdf
 sleep 4
 shot chamber-05-pdf
@@ -218,15 +289,15 @@ qa --es chamber list
 sleep 1.5
 
 log "chamber: Lock goes back to the torch, and only the phrase reopens it"
-tap_text "LOCK"
+tap_text "Lock chamber"
 sleep 2.5
 shot chamber-10-locked
-expect_not "MOVE IN" "Lock closes the chamber"
+expect_not "FROM PHONE" "Lock closes the chamber"
 to_morse
 type_message "HE_IS_DEAD"
 tap_text "FLASH MESSAGE"
 sleep 2.5
-expect_not "MOVE IN" "a different phrase opens nothing"
+expect_not "FROM PHONE" "a different phrase opens nothing"
 adb shell input keyevent KEYCODE_HOME
 sleep 1
 to_morse
@@ -234,7 +305,7 @@ type_message "HE_IS_ALIVE"
 tap_text "FLASH MESSAGE"
 sleep 4
 shot chamber-11-reopened
-expect "MOVE IN" "the phrase opens the chamber again, with its contents"
+expect "FROM PHONE" "the phrase opens the chamber again, with its contents"
 if has_text "05"; then echo "   ok: the five photos are still inside"; else echo "!! the reopened chamber lost its contents"; CHAMBER_FAIL=1; fi
 
 log "chamber: leaving the app locks it"
@@ -243,7 +314,7 @@ sleep 2
 adb shell am start -W -n "$PKG/.MainActivity" >/dev/null
 sleep 2.5
 shot chamber-12-after-leaving
-expect_not "MOVE IN" "leaving the app locks the chamber"
+expect_not "FROM PHONE" "leaving the app locks the chamber"
 adb shell "run-as $PKG sh -c 'cat no_backup/c/* 2>/dev/null'" < /dev/null > "$OUT/chamber-raw.bin" 2>/dev/null || true
 echo "   chamber files hold $(wc -c < "$OUT/chamber-raw.bin") bytes"
 if grep -aq "Meet at the well\|route notes\|IMG_20\|Sealed document\|JFIF" "$OUT/chamber-raw.bin"; then

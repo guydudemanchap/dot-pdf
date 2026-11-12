@@ -24,6 +24,21 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - name: Signing key from GitHub secrets
+        env:
+          KEY_B64: ${{ secrets.DOT_KEYSTORE_BASE64 }}
+          KEY_PASSWORD: ${{ secrets.DOT_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEY_B64" ]; then
+            echo "$KEY_B64" | base64 -d > "$RUNNER_TEMP/dot.jks"
+            echo "DOT_KEYSTORE=$RUNNER_TEMP/dot.jks" >> "$GITHUB_ENV"
+            echo "DOT_KEYSTORE_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "Signing with the key from GitHub secrets"
+          else
+            echo "::warning::No DOT_KEYSTORE_BASE64 secret yet: signing with the old key file in the repo"
+          fi
+
+
       - name: Unit tests, then compile both apps
         run: ./gradlew --no-daemon --stacktrace :tools:testDebugUnitTest :tools:assembleDebug :app:assembleDebug
 
@@ -69,6 +84,21 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - name: Signing key from GitHub secrets
+        env:
+          KEY_B64: ${{ secrets.DOT_KEYSTORE_BASE64 }}
+          KEY_PASSWORD: ${{ secrets.DOT_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEY_B64" ]; then
+            echo "$KEY_B64" | base64 -d > "$RUNNER_TEMP/dot.jks"
+            echo "DOT_KEYSTORE=$RUNNER_TEMP/dot.jks" >> "$GITHUB_ENV"
+            echo "DOT_KEYSTORE_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "Signing with the key from GitHub secrets"
+          else
+            echo "::warning::No DOT_KEYSTORE_BASE64 secret yet: signing with the old key file in the repo"
+          fi
+
+
       - name: Debug build
         run: ./gradlew --no-daemon --stacktrace :tools:assembleDebug
 
@@ -95,7 +125,7 @@ jobs:
           ram-size: 4096M
           disk-size: 2048M
           disable-animations: false
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back emulated -no-snapshot
           script: QUICK=${{ contains(github.event.head_commit.message, '[quick]') }} bash ci/tools-qa.sh
 
       - name: Publish screenshots to the qa-pr branch

@@ -6,15 +6,23 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.net.Uri
+import android.os.Build
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,14 +40,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -59,17 +67,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.dottools.core.Morse
@@ -81,7 +90,6 @@ import app.dottools.ui.DotButton
 import app.dottools.ui.DotSlider
 import app.dottools.ui.DotSwitch
 import app.dottools.ui.DotoFamily
-import app.dottools.ui.GeistFamily
 import app.dottools.ui.Hairline
 import app.dottools.ui.HoldButton
 import app.dottools.ui.IconTap
@@ -89,7 +97,9 @@ import app.dottools.ui.Icons
 import app.dottools.ui.Label
 import app.dottools.ui.LocalPalette
 import app.dottools.ui.Num
+import app.dottools.ui.PrivateBox
 import app.dottools.ui.ScreenHeader
+import app.dottools.ui.Segmented
 import app.dottools.ui.SettingRow
 import app.dottools.ui.SmallCorner
 import app.dottools.ui.Title
@@ -106,7 +116,9 @@ import kotlin.math.sqrt
 private sealed interface Page {
     data object List : Page
     data object Settings : Page
-    data class View(val id: String) : Page
+    data object Camera : Page
+    data object Voice : Page
+    data class View(val id: String, val ids: kotlin.collections.List<String>) : Page
     data class Note(val id: String?) : Page
 }
 
@@ -123,17 +135,30 @@ fun clockText(ms: Long): String {
     else String.format(Locale.US, "%02d:%02d", s / 60, s % 60)
 }
 
-private fun dayText(ms: Long): String = SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(ms))
+internal fun dayText(ms: Long): String = SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(ms))
+
+private enum class Tab(val label: String, val kinds: Set<Chamber.Kind>) {
+    ALL("All", Chamber.Kind.entries.toSet()),
+    PHOTOS("Photos", setOf(Chamber.Kind.PHOTO)),
+    VIDEOS("Videos", setOf(Chamber.Kind.VIDEO)),
+    AUDIO("Audio", setOf(Chamber.Kind.AUDIO)),
+    FILES("Files", setOf(Chamber.Kind.FILE)),
+    NOTES("Notes", setOf(Chamber.Kind.NOTE)),
+}
+
+internal fun Chamber.Item.isMedia() = kind == Chamber.Kind.PHOTO || kind == Chamber.Kind.VIDEO
 
 /** Everything shown while a chamber is open. It replaces the rest of the app until it locks. */
 @Composable
 fun ChamberHost() {
     val p = LocalPalette.current
     val context = LocalContext.current
+    val view = LocalView.current
     val focus = LocalFocusManager.current
     val items by Chamber.items.collectAsState()
     val prefs by Chamber.prefs.collectAsState()
     val busy by Chamber.busy.collectAsState()
+    val notice by Chamber.notice.collectAsState()
     val jump by Chamber.jump.collectAsState()
     var page by remember { mutableStateOf<Page>(Page.List) }
 
@@ -148,14 +173,44 @@ fun ChamberHost() {
     }
     ShakeToLock(prefs.shakeToLock)
 
+    // Long jobs (sealing a big video, recording) keep the screen awake so it doesn't sleep and lock half way.
+    val recording = page == Page.Voice
+    DisposableEffect(busy != null || recording) {
+        view.keepScreenOn = busy != null || recording
+        onDispose { view.keepScreenOn = false }
+    }
+
+    // Left untouched, it locks itself. Playing, recording and sealing count as being used.
+    LaunchedEffect(prefs.idleMinutes) {
+        val limit = prefs.idleMinutes * 60_000L
+        if (limit <= 0L) return@LaunchedEffect
+        while (true) {
+            delay(5_000)
+            if (Chamber.busy.value != null) Chamber.touch()
+            if (SystemClock.uptimeMillis() - Chamber.lastActive > limit) Chamber.lock()
+        }
+    }
+
+    LaunchedEffect(notice) {
+        if (notice != null) {
+            delay(4_000)
+            Chamber.notice.value = null
+        }
+    }
+
     // The emulator check steers the screens it wants to photograph.
     LaunchedEffect(jump) {
         when (val j = jump) {
             null -> Unit
             "list" -> page = Page.List
             "settings" -> page = Page.Settings
+            "camera" -> page = Page.Camera
+            "voice" -> page = Page.Voice
             "note" -> page = Page.Note(Chamber.items.value.firstOrNull { it.kind == Chamber.Kind.NOTE }?.id)
-            else -> Chamber.items.value.firstOrNull { it.kind.name == j || it.name.endsWith(".$j") }?.let { page = Page.View(it.id) }
+            else -> Chamber.items.value.firstOrNull { it.kind.name == j || it.name.endsWith(".$j") }?.let { item ->
+                val ids = if (item.isMedia()) Chamber.items.value.filter { it.isMedia() }.map { it.id } else listOf(item.id)
+                page = Page.View(item.id, ids)
+            }
         }
         Chamber.jump.value = null
     }
@@ -164,23 +219,59 @@ fun ChamberHost() {
         if (page == Page.List) Chamber.lock() else page = Page.List
     }
 
-    Box(Modifier.fillMaxSize().background(p.bg).statusBarsPadding().navigationBarsPadding()) {
-        when (val pg = page) {
-            Page.List -> ChamberList(
-                items = items,
-                onOpen = { page = if (it.kind == Chamber.Kind.NOTE) Page.Note(it.id) else Page.View(it.id) },
-                onSettings = { page = Page.Settings },
-                onNote = { page = Page.Note(null) },
-            )
-            Page.Settings -> ChamberSettings(onBack = { page = Page.List })
-            is Page.Note -> NoteEditor(pg.id, onBack = { page = Page.List })
-            is Page.View -> {
-                val item = items.firstOrNull { it.id == pg.id }
-                if (item == null) {
-                    LaunchedEffect(pg) { page = Page.List }
-                } else {
-                    Viewer(item, items, onBack = { page = Page.List }, onGo = { page = Page.View(it) })
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(p.bg)
+            .pointerInput(Unit) {
+                // Watches every touch without taking it, to know the chamber is being used.
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent(PointerEventPass.Initial)
+                        Chamber.touch()
+                    }
                 }
+            },
+    ) {
+        val inset = if (page is Page.View || page == Page.Camera) Modifier else Modifier.statusBarsPadding().navigationBarsPadding()
+        Box(Modifier.fillMaxSize().then(inset)) {
+            when (val pg = page) {
+                Page.List -> ChamberList(
+                    items = items,
+                    onOpen = { item, ids -> page = if (item.kind == Chamber.Kind.NOTE) Page.Note(item.id) else Page.View(item.id, ids) },
+                    onSettings = { page = Page.Settings },
+                    onNote = { page = Page.Note(null) },
+                    onCamera = { page = Page.Camera },
+                    onVoice = { page = Page.Voice },
+                )
+                Page.Settings -> ChamberSettings(onBack = { page = Page.List })
+                Page.Camera -> CameraPage(onBack = { page = Page.List })
+                Page.Voice -> VoicePage(onBack = { page = Page.List })
+                is Page.Note -> NoteEditor(pg.id, onBack = { page = Page.List })
+                is Page.View -> {
+                    val list = pg.ids.mapNotNull { id -> items.firstOrNull { it.id == id } }
+                    if (list.isEmpty()) {
+                        LaunchedEffect(pg) { page = Page.List }
+                    } else {
+                        Viewer(list, pg.id, onBack = { page = Page.List })
+                    }
+                }
+            }
+        }
+        AnimatedVisibility(
+            notice != null,
+            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 112.dp),
+            enter = fadeIn(),
+            exit = fadeOut(),
+        ) {
+            Box(
+                Modifier
+                    .clip(SmallCorner)
+                    .background(p.raise)
+                    .border(1.dp, p.line, SmallCorner)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            ) {
+                Label(notice ?: "", color = p.fg)
             }
         }
         val doing = busy
@@ -188,12 +279,31 @@ fun ChamberHost() {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.78f))
+                    .background(Color.Black.copy(alpha = 0.82f))
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { },
                 contentAlignment = Alignment.Center,
             ) {
-                Label(doing, color = p.fg, size = 12.sp)
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    BusyDots()
+                    Label(doing, color = p.fg, size = 12.sp)
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun BusyDots() {
+    val p = LocalPalette.current
+    val step by produceState(0) {
+        while (true) {
+            delay(220)
+            value = (value + 1) % 3
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        repeat(3) { i ->
+            Box(Modifier.size(7.dp).clip(CircleShape).background(if (i == step) p.accent else p.dim))
         }
     }
 }
@@ -228,134 +338,259 @@ private fun ShakeToLock(on: Boolean) {
 
 // ---------------------------------------------------------------- the list
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChamberList(
     items: List<Chamber.Item>,
-    onOpen: (Chamber.Item) -> Unit,
+    onOpen: (Chamber.Item, List<String>) -> Unit,
     onSettings: () -> Unit,
     onNote: () -> Unit,
+    onCamera: () -> Unit,
+    onVoice: () -> Unit,
 ) {
     val p = LocalPalette.current
     val scope = rememberCoroutineScope()
-    var filter by remember { mutableStateOf<Chamber.Kind?>(null) }
+    var tab by remember { mutableStateOf(Tab.ALL) }
+    var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
     var moved by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var said by remember { mutableStateOf<String?>(null) }
+    var pendingMedia by remember { mutableIntStateOf(0) }
+    var otherRemoved by remember { mutableIntStateOf(0) }
+    val selecting = selected.isNotEmpty()
+
+    LaunchedEffect(said) {
+        if (said != null) {
+            delay(4_000)
+            said = null
+        }
+    }
+
+    val counts = Tab.entries.associateWith { t -> items.count { it.kind in t.kinds } }
+    val tabs = Tab.entries.filter { it == Tab.ALL || (counts[it] ?: 0) > 0 }
+    val current = if (tab in tabs) tab else Tab.ALL
+    val shown = items.filter { it.kind in current.kinds }
+    val media = shown.filter { it.isMedia() }
+    val rest = shown.filterNot { it.isMedia() }
+    // Gone items drop out of the selection.
+    val ids = items.map { it.id }.toSet()
+    LaunchedEffect(ids) { selected = selected.intersect(ids) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         Chamber.away = false
         if (uris.isNotEmpty()) scope.launch {
             val done = withContext(Dispatchers.IO) { Chamber.addAll(uris) }
             moved = done
-            said = if (done.size < uris.size) "${uris.size - done.size} couldn't be read and were left where they are." else null
+            if (done.size < uris.size) said = "${uris.size - done.size} couldn't be read"
+        }
+    }
+    val deleter = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
+        Chamber.away = false
+        val removed = if (res.resultCode == Activity.RESULT_OK) pendingMedia else 0
+        val total = pendingMedia + otherRemoved
+        val gone = removed + otherRemoved
+        said = if (gone == 0) "Originals kept" else "$gone of ${moved.size.coerceAtLeast(total)} originals removed"
+        moved = emptyList()
+    }
+    fun removeOriginals() {
+        val list = moved
+        scope.launch {
+            val (mediaUris, others) = withContext(Dispatchers.IO) { Chamber.mediaUris(list) }
+            otherRemoved = withContext(Dispatchers.IO) { Chamber.deleteDocuments(others) }
+            if (mediaUris.isNotEmpty() && Build.VERSION.SDK_INT >= 30) {
+                pendingMedia = mediaUris.size
+                val ask = MediaStore.createDeleteRequest(Chamber.resolver(), mediaUris)
+                Chamber.away = true
+                deleter.launch(IntentSenderRequest.Builder(ask.intentSender).build())
+            } else {
+                said = if (otherRemoved == list.size) "Originals removed" else "${list.size - otherRemoved} need deleting by hand"
+                moved = emptyList()
+            }
+        }
+    }
+    val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        Chamber.away = false
+        if (tree != null) {
+            val chosen = items.filter { it.id in selected }
+            scope.launch {
+                val n = withContext(Dispatchers.IO) { Chamber.exportAll(chosen, tree) }
+                said = if (n == chosen.size) "$n copied out" else "$n of ${chosen.size} copied out"
+                selected = emptySet()
+            }
         }
     }
 
-    val media = items.filter { it.kind == Chamber.Kind.PHOTO || it.kind == Chamber.Kind.VIDEO }
-    val rest = items.filter { it.kind == Chamber.Kind.FILE || it.kind == Chamber.Kind.NOTE }
-    val shownMedia = media.filter { filter == null || it.kind == filter }
-    val shownRest = rest.filter { filter == null || it.kind == filter }
+    BackHandler(enabled = selecting) { selected = emptySet() }
+
+    fun open(item: Chamber.Item) {
+        if (selecting) {
+            selected = if (item.id in selected) selected - item.id else selected + item.id
+        } else {
+            onOpen(item, if (item.isMedia()) media.map { it.id } else listOf(item.id))
+        }
+    }
 
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("CHAMBER", style = TextStyle(fontFamily = DotoFamily, fontWeight = FontWeight.Bold, fontSize = 30.sp, color = p.fg))
-            Spacer(Modifier.width(8.dp))
-            Box(Modifier.size(9.dp).clip(CircleShape).background(p.accent))
-            Spacer(Modifier.weight(1f))
-            IconTap(Icons.Style, "Chamber settings", onClick = onSettings)
+        // Header.
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (selecting) {
+                IconTap(Icons.Close, "Stop selecting") { selected = emptySet() }
+                Spacer(Modifier.width(14.dp))
+                Num("${selected.size}", 26.sp)
+                Spacer(Modifier.width(8.dp))
+                Label("SELECTED", Modifier.weight(1f))
+                DotButton(if (selected.size == shown.size) "None" else "All") {
+                    selected = if (selected.size == shown.size) emptySet() else shown.map { it.id }.toSet()
+                }
+            } else {
+                Text("CHAMBER", style = TextStyle(fontFamily = DotoFamily, fontWeight = FontWeight.Bold, fontSize = 28.sp, color = p.fg))
+                Spacer(Modifier.width(8.dp))
+                Box(Modifier.size(8.dp).clip(CircleShape).background(p.accent))
+                Spacer(Modifier.weight(1f))
+                IconTap(Icons.Style, "Chamber settings", onClick = onSettings)
+                Spacer(Modifier.width(8.dp))
+                IconTap(Icons.Lock, "Lock chamber") { Chamber.lock() }
+            }
         }
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(3),
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+        // Tabs: only kinds that are here, each with its count.
+        LazyRow(
+            Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            item(span = { GridItemSpan(3) }) {
-                Row(Modifier.padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for ((kind, name) in listOf(
-                        Chamber.Kind.PHOTO to "Photos", Chamber.Kind.VIDEO to "Videos",
-                        Chamber.Kind.FILE to "Files", Chamber.Kind.NOTE to "Notes",
-                    )) {
-                        CountTile(name, items.count { it.kind == kind }, filter == kind, Modifier.weight(1f)) {
-                            filter = if (filter == kind) null else kind
+            items(tabs, key = { it.name }) { t ->
+                val on = t == current
+                Column(
+                    Modifier
+                        .clip(SmallCorner)
+                        .clickable { tab = t }
+                        .semantics { contentDescription = "${t.label}, ${counts[t]}" }
+                        .padding(vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Label(t.label, color = if (on) p.fg else p.muted, size = 11.sp)
+                        Spacer(Modifier.width(6.dp))
+                        Num((counts[t] ?: 0).toString().padStart(2, '0'), 14.sp, color = if (on) p.accent else p.muted)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Box(Modifier.size(width = 18.dp, height = 2.dp).clip(CircleShape).background(if (on) p.accent else Color.Transparent))
+                }
+            }
+        }
+        Hairline()
+
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (moved.isNotEmpty()) {
+                    item(span = { GridItemSpan(3) }) {
+                        Column(
+                            Modifier
+                                .padding(bottom = 8.dp)
+                                .clip(Corner)
+                                .background(p.surface)
+                                .border(1.dp, p.line, Corner)
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.Bottom) {
+                                Num("${moved.size}", 22.sp)
+                                Spacer(Modifier.width(8.dp))
+                                Label("MOVED IN · ORIGINALS STILL ON THE PHONE", Modifier.padding(bottom = 3.dp))
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                DotButton("Remove originals", Modifier.weight(1.4f), primary = true) { removeOriginals() }
+                                DotButton("Keep", Modifier.weight(1f)) { moved = emptyList() }
+                            }
                         }
                     }
                 }
-            }
-            if (moved.isNotEmpty()) {
-                item(span = { GridItemSpan(3) }) {
-                    Card(Modifier.padding(bottom = 6.dp)) {
-                        Title(if (moved.size == 1) "1 moved in" else "${moved.size} moved in")
-                        Spacer(Modifier.height(6.dp))
-                        Body(
-                            "The originals are still on the phone.",
-                            color = p.muted, size = 13.sp,
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            HoldButton("Hold to remove originals", Modifier.weight(1f)) {
-                                val list = moved
-                                moved = emptyList()
-                                scope.launch {
-                                    val n = withContext(Dispatchers.IO) { Chamber.removeOriginals(list) }
-                                    said = when {
-                                        n == list.size -> "Originals removed."
-                                        n == 0 -> "Android didn't allow those to be removed from here. Delete them yourself."
-                                        else -> "$n removed. ${list.size - n} need deleting by hand."
-                                    }
-                                }
+                if (items.isEmpty()) {
+                    item(span = { GridItemSpan(3) }) {
+                        Column(Modifier.fillMaxWidth().padding(top = 120.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                repeat(5) { Box(Modifier.size(5.dp).clip(CircleShape).background(p.dim)) }
                             }
-                            DotButton("Keep") { moved = emptyList() }
+                            Spacer(Modifier.height(14.dp))
+                            Label("NOTHING HERE YET")
                         }
                     }
+                }
+                items(media, key = { it.id }) { item ->
+                    MediaTile(item, selecting, item.id in selected, onClick = { open(item) }, onHold = { selected = selected + item.id })
+                }
+                if (rest.isNotEmpty() && media.isNotEmpty()) {
+                    item(span = { GridItemSpan(3) }) { Spacer(Modifier.height(10.dp)) }
+                }
+                items(rest, key = { it.id }, span = { GridItemSpan(3) }) { item ->
+                    ItemRow(item, selecting, item.id in selected, onClick = { open(item) }, onHold = { selected = selected + item.id })
                 }
             }
             said?.let { text ->
-                item(span = { GridItemSpan(3) }) {
-                    Body(text, Modifier.padding(bottom = 6.dp).clickable { said = null }, color = p.accent, size = 13.sp)
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 14.dp)
+                        .clip(SmallCorner)
+                        .background(p.raise)
+                        .border(1.dp, p.line, SmallCorner)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                ) {
+                    Label(text, color = p.fg)
                 }
             }
-            if (items.isEmpty()) {
-                item(span = { GridItemSpan(3) }) {
-                    Body(
-                        "Nothing in here yet.",
-                        Modifier.padding(top = 8.dp), color = p.muted, size = 14.sp,
-                    )
-                }
-            }
-            items(shownMedia, key = { it.id }) { item -> MediaTile(item) { onOpen(item) } }
-            if (shownRest.isNotEmpty() && shownMedia.isNotEmpty()) {
-                item(span = { GridItemSpan(3) }) { Spacer(Modifier.height(6.dp)) }
-            }
-            items(shownRest, key = { it.id }, span = { GridItemSpan(3) }) { item -> FileRow(item) { onOpen(item) } }
         }
         Hairline()
-        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            DotButton("Move in", Modifier.weight(1.3f), primary = true, icon = Icons.Plus) {
-                Chamber.away = true
-                picker.launch(arrayOf("*/*"))
+        if (selecting) {
+            Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DotButton("Move out", Modifier.weight(1f), icon = Icons.OpenOut) {
+                    Chamber.away = true
+                    folder.launch(null)
+                }
+                HoldButton("Hold to delete", Modifier.weight(1f)) {
+                    val chosen = items.filter { it.id in selected }
+                    selected = emptySet()
+                    scope.launch {
+                        withContext(Dispatchers.IO) { Chamber.deleteAll(chosen) }
+                        said = "${chosen.size} deleted"
+                    }
+                }
             }
-            DotButton("Note", Modifier.weight(1f), icon = Icons.Note, onClick = onNote)
-            DotButton("Lock", Modifier.weight(1f), icon = Icons.Lock) { Chamber.lock() }
+        } else {
+            Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AddTile(Icons.Plus, "From phone", Modifier.weight(1f), primary = true) {
+                    Chamber.away = true
+                    picker.launch(arrayOf("*/*"))
+                }
+                AddTile(Icons.Camera, "Camera", Modifier.weight(1f), onClick = onCamera)
+                AddTile(Icons.Mic, "Voice", Modifier.weight(1f), onClick = onVoice)
+                AddTile(Icons.Note, "Note", Modifier.weight(1f), onClick = onNote)
+            }
         }
     }
 }
 
 @Composable
-private fun CountTile(name: String, count: Int, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun AddTile(icon: ImageVector, label: String, modifier: Modifier, primary: Boolean = false, onClick: () -> Unit) {
     val p = LocalPalette.current
+    val fg = if (primary) p.onAccent else p.fg
     Column(
         modifier
+            .height(72.dp)
             .clip(SmallCorner)
-            .background(p.surface)
-            .border(1.dp, if (selected) p.accent else p.line, SmallCorner)
+            .background(if (primary) p.accent else p.raise)
+            .border(1.dp, if (primary) p.accent else p.line, SmallCorner)
             .clickable(onClick = onClick)
-            .semantics { contentDescription = "$count $name" + if (selected) ", showing only these" else "" }
-            .padding(horizontal = 10.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(10.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Num(count.toString().padStart(2, '0'), 24.sp)
-        Label(name, color = if (selected) p.fg else p.muted, size = 10.sp)
+        Icon(icon, null, tint = fg, modifier = Modifier.size(20.dp))
+        Label(label, color = fg, size = 10.sp)
     }
 }
 
@@ -367,8 +602,25 @@ fun rememberThumb(item: Chamber.Item): ImageBitmap? {
     return bmp
 }
 
+/** The mark in a tile's corner while choosing several. */
 @Composable
-private fun MediaTile(item: Chamber.Item, onClick: () -> Unit) {
+private fun Pick(on: Boolean, modifier: Modifier = Modifier) {
+    val p = LocalPalette.current
+    Box(
+        modifier
+            .size(20.dp)
+            .clip(CircleShape)
+            .background(if (on) p.accent else Color.Black.copy(alpha = 0.45f))
+            .border(1.5.dp, if (on) p.accent else Color.White.copy(alpha = 0.85f), CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (on) Icon(Icons.Check, null, tint = p.onAccent, modifier = Modifier.size(13.dp))
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MediaTile(item: Chamber.Item, selecting: Boolean, picked: Boolean, onClick: () -> Unit, onHold: () -> Unit) {
     val p = LocalPalette.current
     val thumb = rememberThumb(item)
     Box(
@@ -376,8 +628,8 @@ private fun MediaTile(item: Chamber.Item, onClick: () -> Unit) {
             .aspectRatio(1f)
             .clip(SmallCorner)
             .background(p.surface)
-            .border(1.dp, p.line, SmallCorner)
-            .clickable(onClick = onClick),
+            .border(if (picked) 2.dp else 1.dp, if (picked) p.accent else p.line, SmallCorner)
+            .combinedClickable(onLongClick = onHold, onClick = onClick),
     ) {
         if (thumb != null) {
             Image(thumb, item.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -402,62 +654,48 @@ private fun MediaTile(item: Chamber.Item, onClick: () -> Unit) {
                 Label(clockText(item.durationMs), color = Color.White, size = 9.sp)
             }
         }
+        if (selecting) Pick(picked, Modifier.align(Alignment.TopEnd).padding(6.dp))
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FileRow(item: Chamber.Item, onClick: () -> Unit) {
+private fun ItemRow(item: Chamber.Item, selecting: Boolean, picked: Boolean, onClick: () -> Unit, onHold: () -> Unit) {
     val p = LocalPalette.current
     Row(
         Modifier
             .fillMaxWidth()
             .clip(SmallCorner)
             .background(p.surface)
-            .border(1.dp, p.line, SmallCorner)
-            .clickable(onClick = onClick)
+            .border(if (picked) 2.dp else 1.dp, if (picked) p.accent else p.line, SmallCorner)
+            .combinedClickable(onLongClick = onHold, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(if (item.kind == Chamber.Kind.NOTE) Icons.Note else Icons.Doc, null, tint = p.fg, modifier = Modifier.size(22.dp))
+        val icon = when (item.kind) {
+            Chamber.Kind.NOTE -> Icons.Note
+            Chamber.Kind.AUDIO -> Icons.Mic
+            else -> Icons.Doc
+        }
+        Icon(icon, null, tint = p.fg, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Title(item.name)
-            Label(if (item.kind == Chamber.Kind.NOTE) dayText(item.added) else "${sizeText(item.size)} · ${dayText(item.added)}")
+            Label(
+                when (item.kind) {
+                    Chamber.Kind.NOTE -> dayText(item.added)
+                    Chamber.Kind.AUDIO -> "${clockText(item.durationMs)} · ${dayText(item.added)}"
+                    else -> "${sizeText(item.size)} · ${dayText(item.added)}"
+                },
+            )
         }
-        Icon(Icons.Next, null, tint = p.muted, modifier = Modifier.size(14.dp))
+        if (selecting) Pick(picked) else Icon(Icons.Next, null, tint = p.muted, modifier = Modifier.size(14.dp))
     }
 }
 
 // ---------------------------------------------------------------- settings
 
-/** A text box in the app's style. */
-@Composable
-fun PhraseField(value: String, onChange: (String) -> Unit, hint: String, modifier: Modifier = Modifier) {
-    val p = LocalPalette.current
-    BasicTextField(
-        value = value,
-        onValueChange = { onChange(it.take(120)) },
-        modifier = modifier.fillMaxWidth(),
-        textStyle = TextStyle(fontFamily = GeistFamily, fontSize = 18.sp, color = p.fg),
-        cursorBrush = SolidColor(p.accent),
-        singleLine = true,
-        // No suggestions, so the keyboard has less reason to remember what was typed.
-        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false, imeAction = ImeAction.Done),
-        decorationBox = { inner ->
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(SmallCorner)
-                    .background(p.raise)
-                    .border(1.dp, p.line, SmallCorner)
-                    .padding(horizontal = 12.dp, vertical = 13.dp),
-            ) {
-                if (value.isEmpty()) Body(hint, color = p.muted, size = 18.sp)
-                inner()
-            }
-        },
-    )
-}
+private val Speeds = listOf(5 to "Slow", 8 to "Normal", 12 to "Fast")
 
 @Composable
 private fun ChamberSettings(onBack: () -> Unit) {
@@ -467,6 +705,7 @@ private fun ChamberSettings(onBack: () -> Unit) {
     val session by Chamber.session.collectAsState()
     var phrase by remember { mutableStateOf("") }
     var level by remember { mutableIntStateOf(session?.level ?: 1) }
+    var wpm by remember { mutableIntStateOf(session?.wpm ?: 8) }
     var said by remember { mutableStateOf<String?>(null) }
     var backupSaid by remember { mutableStateOf<String?>(null) }
 
@@ -487,22 +726,25 @@ private fun ChamberSettings(onBack: () -> Unit) {
             Card {
                 Title("Change the way in")
                 Spacer(Modifier.height(12.dp))
-                Label("NEW PHRASE")
-                Spacer(Modifier.height(8.dp))
-                PhraseField(phrase, { phrase = it; said = null }, "Type a new phrase")
+                PrivateBox(phrase, { phrase = it; said = null }, "New phrase")
                 if (Torch.maxLevel > 1) {
                     Spacer(Modifier.height(14.dp))
-                    Label("BRIGHTNESS IT NEEDS · $level OF ${Torch.maxLevel}")
+                    Label("BRIGHTNESS · $level OF ${Torch.maxLevel}")
                     val steps = (Torch.maxLevel - 1).coerceAtLeast(1)
                     DotSlider((level - 1f) / steps, { f -> level = 1 + (f * steps).roundToInt() }, steps = steps, description = "Brightness the phrase needs")
                 }
+                Spacer(Modifier.height(14.dp))
+                Label("SPEED")
+                Spacer(Modifier.height(8.dp))
+                Segmented(Speeds, wpm, Modifier.fillMaxWidth()) { wpm = it }
                 Spacer(Modifier.height(12.dp))
                 HoldButton("Hold to change", Modifier.fillMaxWidth(), enabled = Chamber.weight(phrase) >= Chamber.MIN_PHRASE) {
                     val text = phrase
                     val at = level
+                    val speed = wpm
                     scope.launch {
-                        val problem = withContext(Dispatchers.IO) { Chamber.rekey(text, at) }
-                        said = problem ?: "Changed. Only ${Morse.normalize(text)} at brightness $at opens it now."
+                        val problem = withContext(Dispatchers.IO) { Chamber.rekey(text, at, speed) }
+                        said = problem ?: "Changed."
                         if (problem == null) phrase = ""
                     }
                 }
@@ -512,29 +754,31 @@ private fun ChamberSettings(onBack: () -> Unit) {
                 }
             }
             Card {
-                Title("A second chamber")
-                Spacer(Modifier.height(6.dp))
-                Body(
-                    "In the torch, hold Flash message with a different phrase.",
-                    color = p.muted, size = 13.sp,
-                )
-            }
-            Card {
                 SettingRow("Lock when I leave") {
                     DotSwitch(prefs.lockOnLeave, "Lock when I leave") { on -> Chamber.setPrefs { it.copy(lockOnLeave = on) } }
                 }
+                Hairline()
+                Spacer(Modifier.height(10.dp))
+                Label("LOCK WHEN UNTOUCHED")
+                Spacer(Modifier.height(8.dp))
+                Segmented(listOf(0 to "Never", 1 to "1 min", 5 to "5 min"), prefs.idleMinutes, Modifier.fillMaxWidth()) { m ->
+                    Chamber.setPrefs { it.copy(idleMinutes = m) }
+                }
+                Spacer(Modifier.height(6.dp))
                 Hairline()
                 SettingRow("Shake to lock") {
                     DotSwitch(prefs.shakeToLock, "Shake to lock") { on -> Chamber.setPrefs { it.copy(shakeToLock = on) } }
                 }
             }
             Card {
+                Title("A second chamber")
+                Spacer(Modifier.height(6.dp))
+                Body("In the torch, hold Flash message with a different phrase.", color = p.muted, size = 13.sp)
+            }
+            Card {
                 Title("Sealed backup")
                 Spacer(Modifier.height(6.dp))
-                Body(
-                    "One locked file. Opens with today's phrase and brightness.",
-                    color = p.muted, size = 13.sp,
-                )
+                Body("One locked file. Opens with today's phrase, brightness and speed.", color = p.muted, size = 13.sp)
                 Spacer(Modifier.height(12.dp))
                 DotButton("Save a sealed backup", Modifier.fillMaxWidth(), icon = Icons.OpenOut) {
                     Chamber.away = true
@@ -554,10 +798,7 @@ private fun ChamberSettings(onBack: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Label("NO WAY BACK IN", color = p.accent)
-                Body(
-                    "Forget the phrase, or uninstall, and it's gone. A sealed backup is the only spare.",
-                    size = 14.sp,
-                )
+                Body("Forget the way in, or uninstall, and it's gone. A sealed backup is the only spare.", size = 14.sp)
             }
             HoldButton("Hold to destroy this chamber", Modifier.fillMaxWidth()) {
                 scope.launch { withContext(Dispatchers.IO) { Chamber.destroy() } }
@@ -589,10 +830,10 @@ fun NewChamberScreen(offer: Chamber.Offer) {
         Chamber.away = false
         if (uri != null) scope.launch {
             working = true
-            val problem = withContext(Dispatchers.IO) { Chamber.restore(uri, offer.phrase, offer.level) }
+            val problem = withContext(Dispatchers.IO) { Chamber.restore(uri, offer.phrase, offer.level, offer.wpm) }
             working = false
             if (Chamber.session.value != null) {
-                // The chamber is open with whatever came across; a partial problem is shown inside.
+                if (problem != null) Chamber.notice.value = problem
                 Chamber.offer.value = null
             } else {
                 said = problem
@@ -608,31 +849,26 @@ fun NewChamberScreen(offer: Chamber.Offer) {
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Card {
-                    Label("THE PHRASE")
-                    Spacer(Modifier.height(8.dp))
+                    Label("THE KEY")
+                    Spacer(Modifier.height(10.dp))
                     Text(phrase, style = TextStyle(fontFamily = DotoFamily, fontWeight = FontWeight.Bold, fontSize = 26.sp, color = p.accent))
                     Spacer(Modifier.height(14.dp))
-                    Label(if (Torch.maxLevel > 1) "AT BRIGHTNESS ${offer.level} OF ${Torch.maxLevel}" else "THIS PHONE'S TORCH HAS ONE BRIGHTNESS")
+                    Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                        KeyPart("BRIGHTNESS", if (Torch.maxLevel > 1) "${offer.level} OF ${Torch.maxLevel}" else "ONLY ONE")
+                        KeyPart("SPEED", Chamber.speedName(offer.wpm))
+                    }
                 }
-                Body(
-                    "This phrase at this brightness becomes the only key.",
-                    size = 14.sp,
-                )
-                Body(
-                    "Forget either and there is no way back in.",
-                    color = p.muted, size = 14.sp,
-                )
+                Body("All three open it. Forget one and there is no way back in.", color = p.muted, size = 14.sp)
                 if (!longEnough) {
                     Body("Use at least ${Chamber.MIN_PHRASE} letters or numbers.", color = p.accent, size = 14.sp)
                 }
                 said?.let { Body(it, color = p.accent, size = 14.sp) }
-                Spacer(Modifier.height(4.dp))
             }
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 HoldButton("Hold to seal a new chamber", Modifier.fillMaxWidth(), enabled = longEnough && !working) {
                     working = true
                     scope.launch {
-                        val problem = withContext(Dispatchers.IO) { Chamber.create(offer.phrase, offer.level) }
+                        val problem = withContext(Dispatchers.IO) { Chamber.create(offer.phrase, offer.level, offer.wpm) }
                         working = false
                         if (problem == null) Chamber.offer.value = null else said = problem
                     }
@@ -648,25 +884,23 @@ fun NewChamberScreen(offer: Chamber.Offer) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.78f))
+                    .background(Color.Black.copy(alpha = 0.82f))
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { },
                 contentAlignment = Alignment.Center,
             ) {
-                Label(doing, color = p.fg, size = 12.sp)
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    BusyDots()
+                    Label(doing, color = p.fg, size = 12.sp)
+                }
             }
         }
     }
 }
 
-/** Shared by the viewer and the note editor. */
 @Composable
-internal fun rememberSaid(): Pair<String?, (String?) -> Unit> {
-    var said by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(said) {
-        if (said != null) {
-            delay(3500)
-            said = null
-        }
+private fun KeyPart(label: String, value: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Label(label)
+        Label(value, color = LocalPalette.current.fg, size = 13.sp)
     }
-    return said to { said = it }
 }

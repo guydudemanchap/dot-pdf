@@ -8,7 +8,10 @@ import android.media.ExifInterface
 import android.media.MediaDataSource
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
+import android.os.SystemClock
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -67,7 +70,7 @@ class SealSource(private val reader: Seal.Reader) : MediaDataSource() {
  * this phone. Nothing is written in the clear, and nothing here is included in Android backups.
  */
 object Chamber {
-    enum class Kind { PHOTO, VIDEO, FILE, NOTE }
+    enum class Kind { PHOTO, VIDEO, AUDIO, FILE, NOTE }
 
     class Item(
         val id: String,
@@ -85,12 +88,13 @@ object Chamber {
         val rotation: Int,
     )
 
-    data class Prefs(val lockOnLeave: Boolean = true, val shakeToLock: Boolean = false)
+    /** [idleMinutes] 0 means never lock for being left untouched. */
+    data class Prefs(val lockOnLeave: Boolean = true, val shakeToLock: Boolean = false, val idleMinutes: Int = 1)
 
-    class Session(val opened: Keyring.Opened, val secret: String, val level: Int)
+    class Session(val opened: Keyring.Opened, val secret: String, val level: Int, val wpm: Int)
 
     /** A phrase the torch was asked to hold, waiting for a yes before a chamber is made for it. */
-    class Offer(val phrase: String, val level: Int)
+    class Offer(val phrase: String, val level: Int, val wpm: Int)
 
     val session = MutableStateFlow<Session?>(null)
     val items = MutableStateFlow<List<Item>>(emptyList())
@@ -99,6 +103,17 @@ object Chamber {
 
     /** What a long job is doing right now ("Moving in 3 of 12"), or null. */
     val busy = MutableStateFlow<String?>(null)
+
+    /** A short line to show once inside the chamber, or null. */
+    val notice = MutableStateFlow<String?>(null)
+
+    /** When the chamber was last touched, for locking it when left alone. */
+    @Volatile var lastActive = 0L
+        private set
+
+    fun touch() {
+        lastActive = SystemClock.uptimeMillis()
+    }
 
     /** True while one of Android's own file pickers is in front, so leaving for it doesn't lock. */
     @Volatile var away = false
@@ -134,18 +149,37 @@ object Chamber {
     /** Letters and digits that count toward a phrase's length. */
     fun weight(phrase: String): Int = Morse.normalize(phrase).count { it != ' ' }
 
-    /** Opens the chamber this phrase and brightness belong to, if there is one. Slow only on a near match. */
-    fun knock(phrase: String, level: Int): Boolean {
+    /** The speeds the torch offers, by name, for showing which one is part of a key. */
+    fun speedName(wpm: Int): String = when {
+        wpm <= 5 -> "SLOW"
+        wpm >= 12 -> "FAST"
+        else -> "NORMAL"
+    }
+
+    /**
+     * Opens the chamber this phrase, brightness and speed belong to, if there is one.
+     * A chamber made before the speed counted opens with phrase and brightness alone, once:
+     * from then on the speed it was opened at is part of its key too.
+     */
+    fun knock(phrase: String, level: Int, wpm: Int): Boolean {
         synchronized(gate) {
             if (session.value != null) return true
             if (!any) return false
             val text = Morse.normalize(phrase)
             if (text.isEmpty()) return false
-            val secret = Keyring.secret(text, level)
+            val secret = Keyring.secret(text, level, wpm)
             return try {
-                if (!ring.hint(secret)) return false
-                val opened = ring.open(secret) ?: return false
-                enter(opened, secret, level)
+                val opened = if (ring.hint(secret)) ring.open(secret) else null
+                if (opened != null) {
+                    enter(opened, secret, level, wpm)
+                    return true
+                }
+                val legacy = Keyring.secret(text, level)
+                val old = if (ring.hint(legacy)) ring.open(legacy) else null
+                if (old == null) return false
+                ring.rewrap(old, secret)
+                enter(old, secret, level, wpm)
+                notice.value = "Speed ${speedName(wpm)} is now part of the key"
                 true
             } catch (_: Exception) {
                 false
@@ -153,17 +187,18 @@ object Chamber {
         }
     }
 
-    /** Makes a chamber for this phrase and brightness and opens it. Null on success, or what went wrong. */
-    fun create(phrase: String, level: Int): String? {
+    /** Makes a chamber for this phrase, brightness and speed, and opens it. Null on success, or what went wrong. */
+    fun create(phrase: String, level: Int, wpm: Int): String? {
         synchronized(gate) {
-            if (knock(phrase, level)) return null
-            val secret = Keyring.secret(phrase, level)
+            if (knock(phrase, level, wpm)) return null
+            val secret = Keyring.secret(phrase, level, wpm)
             return try {
                 val opened = ring.create(secret)
                 any = true
                 items.value = emptyList()
                 prefs.value = Prefs()
-                session.value = Session(opened, secret, level)
+                touch()
+                session.value = Session(opened, secret, level, wpm)
                 saveIndex()
                 null
             } catch (_: Keyring.Full) {
@@ -174,11 +209,12 @@ object Chamber {
         }
     }
 
-    private fun enter(opened: Keyring.Opened, secret: String, level: Int) {
+    private fun enter(opened: Keyring.Opened, secret: String, level: Int, wpm: Int) {
         val (list, p) = loadIndex(opened)
         items.value = list
         prefs.value = p
-        session.value = Session(opened, secret, level)
+        touch()
+        session.value = Session(opened, secret, level, wpm)
     }
 
     /** Closes the chamber. Never waits for anything, so it is safe from any thread. */
@@ -187,6 +223,7 @@ object Chamber {
         offer.value = null
         items.value = emptyList()
         busy.value = null
+        notice.value = null
         thumbs.evictAll()
     }
 
@@ -220,11 +257,13 @@ object Chamber {
             val o = arr.getJSONObject(i)
             val blob = o.getString("blob")
             if (!File(dir, blob).exists()) return@mapNotNull null
+            val mime = o.optString("mime", "application/octet-stream")
+            val stored = Kind.entries.firstOrNull { it.name == o.optString("kind") } ?: Kind.FILE
             Item(
                 id = o.getString("id"),
-                kind = Kind.entries.firstOrNull { it.name == o.optString("kind") } ?: Kind.FILE,
+                kind = if (stored == Kind.FILE && mime.startsWith("audio/")) Kind.AUDIO else stored,
                 name = o.optString("name", "File"),
-                mime = o.optString("mime", "application/octet-stream"),
+                mime = mime,
                 size = o.optLong("size"),
                 added = o.optLong("added"),
                 blob = blob,
@@ -240,6 +279,7 @@ object Chamber {
         return list to Prefs(
             lockOnLeave = s?.optBoolean("lockOnLeave", true) ?: true,
             shakeToLock = s?.optBoolean("shakeToLock", false) ?: false,
+            idleMinutes = s?.optInt("idleMinutes", 1) ?: 1,
         )
     }
 
@@ -259,7 +299,7 @@ object Chamber {
         val p = prefs.value
         val root = JSONObject()
             .put("v", 1)
-            .put("prefs", JSONObject().put("lockOnLeave", p.lockOnLeave).put("shakeToLock", p.shakeToLock))
+            .put("prefs", JSONObject().put("lockOnLeave", p.lockOnLeave).put("shakeToLock", p.shakeToLock).put("idleMinutes", p.idleMinutes))
             .put("items", arr)
         val tmp = File(dir, s.opened.indexId + "t")
         Seal.write(tmp, s.opened.master, root.toString().toByteArray(Charsets.UTF_8))
@@ -343,6 +383,7 @@ object Chamber {
             var kind = forceKind ?: when {
                 mime.startsWith("image/") -> Kind.PHOTO
                 mime.startsWith("video/") -> Kind.VIDEO
+                mime.startsWith("audio/") -> Kind.AUDIO
                 else -> Kind.FILE
             }
             var w = 0
@@ -366,6 +407,16 @@ object Chamber {
                         }
                         // A picture this phone can't draw (some camera raw files) is kept as a plain file.
                         if (small == null) kind = Kind.FILE
+                    }
+                    Kind.AUDIO -> {
+                        val grab = MediaMetadataRetriever()
+                        try {
+                            grab.setDataSource(SealSource(reader))
+                            dur = grab.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                        } catch (_: Exception) {
+                        } finally {
+                            try { grab.release() } catch (_: Exception) { }
+                        }
                     }
                     Kind.VIDEO -> {
                         val grab = MediaMetadataRetriever()
@@ -408,22 +459,69 @@ object Chamber {
         }
     }
 
-    /** Asks Android to delete the files that were just moved in. Returns how many it removed. */
-    fun removeOriginals(uris: List<Uri>): Int {
+    /**
+     * Splits moved-in files into ones Android's media store knows (deleted through its own prompt,
+     * which works for anything on the phone) and the rest (deleted directly, where the app holding them allows).
+     */
+    fun mediaUris(uris: List<Uri>): Pair<List<Uri>, List<Uri>> {
+        if (Build.VERSION.SDK_INT < 30) return emptyList<Uri>() to uris
+        val media = ArrayList<Uri>()
+        val other = ArrayList<Uri>()
+        for (u in uris) {
+            val m = try { MediaStore.getMediaUri(app, u) } catch (_: Exception) { null }
+            if (m != null) media.add(m) else other.add(u)
+        }
+        return media to other
+    }
+
+    /** Deletes documents directly. Returns how many went. */
+    fun deleteDocuments(uris: List<Uri>): Int {
         var n = 0
-        uris.forEachIndexed { i, uri ->
-            busy.value = "Removing ${i + 1} of ${uris.size}"
+        for (uri in uris) {
             try {
                 if (DocumentsContract.deleteDocument(app.contentResolver, uri)) n++
             } catch (_: Exception) {
                 // The app holding it doesn't allow deleting from here.
             }
         }
-        busy.value = null
         return n
     }
 
+    // ------------------------------------------------------------ sealing as it is made
+
+    /** A sealed file being written now (a voice note while it records). */
+    class Sealing(val blob: String, val file: File, val key: ByteArray, val session: Session)
+
+    fun startSealing(): Sealing? {
+        val s = session.value ?: return null
+        val blob = newName()
+        return Sealing(blob, File(dir, blob), Seal.newKey(), s)
+    }
+
+    /** Adds a finished sealed file to the chamber. Null if it was locked meanwhile (the file is then removed). */
+    fun finishSealing(sealing: Sealing, kind: Kind, name: String, mime: String, durationMs: Long): Item? {
+        try {
+            val size = Seal.Reader(sealing.file, sealing.key).use { it.length }
+            val item = Item(newName(), kind, name, mime, size, System.currentTimeMillis(), sealing.blob, sealing.key, null, 0, 0, durationMs, 0)
+            synchronized(gate) {
+                if (session.value !== sealing.session) throw IllegalStateException("Locked")
+                items.value = listOf(item) + items.value
+                saveIndex()
+            }
+            return item
+        } catch (_: Exception) {
+            sealing.file.delete()
+            return null
+        }
+    }
+
+    fun abandon(sealing: Sealing) {
+        sealing.file.delete()
+    }
+
     // ------------------------------------------------------------ looking
+
+    fun resolver(): android.content.ContentResolver = app.contentResolver
 
     fun open(item: Item): Seal.Reader = Seal.Reader(File(dir, item.blob), item.key)
 
@@ -540,6 +638,40 @@ object Chamber {
         false
     }
 
+    /** Writes readable copies of several items into a folder the user picked. Returns how many. */
+    fun exportAll(list: List<Item>, tree: Uri): Int {
+        var n = 0
+        val parent = try {
+            DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        } catch (_: Exception) {
+            return 0
+        }
+        list.forEachIndexed { i, item ->
+            busy.value = "Moving out ${i + 1} of ${list.size}"
+            try {
+                val made = DocumentsContract.createDocument(app.contentResolver, parent, item.mime, item.name)
+                if (made != null && export(item, made)) n++
+            } catch (_: Exception) {
+            }
+        }
+        busy.value = null
+        return n
+    }
+
+    fun deleteAll(list: List<Item>) {
+        synchronized(gate) {
+            if (session.value == null) return
+            val gone = list.map { it.id }.toSet()
+            items.value = items.value.filterNot { it.id in gone }
+            saveIndex()
+        }
+        list.forEach { i ->
+            File(dir, i.blob).delete()
+            i.thumb?.let { File(dir, it).delete() }
+            thumbs.remove(i.id)
+        }
+    }
+
     fun delete(item: Item) {
         synchronized(gate) {
             if (session.value == null) return
@@ -566,20 +698,20 @@ object Chamber {
         }
     }
 
-    /** Gives the open chamber a new phrase and brightness. Null on success, or why not. */
-    fun rekey(phrase: String, level: Int): String? {
+    /** Gives the open chamber a new phrase, brightness and speed. Null on success, or why not. */
+    fun rekey(phrase: String, level: Int, wpm: Int): String? {
         synchronized(gate) {
             val s = session.value ?: return "The chamber is locked."
             if (weight(phrase) < MIN_PHRASE) return "Use at least $MIN_PHRASE letters or numbers."
-            val secret = Keyring.secret(phrase, level)
+            val secret = Keyring.secret(phrase, level, wpm)
             if (secret == s.secret) return null
             return try {
                 if (ring.hint(secret) && ring.open(secret) != null) return "Choose a different phrase."
                 ring.rewrap(s.opened, secret)
-                session.value = Session(s.opened, secret, level)
+                session.value = Session(s.opened, secret, level, wpm)
                 null
             } catch (_: Exception) {
-                "That didn't work. The old phrase still opens it."
+                "That didn't work. The old way in still works."
             }
         }
     }
@@ -614,17 +746,26 @@ object Chamber {
      * Opens a sealed backup with this phrase and brightness and moves everything in it into the
      * chamber they open, making that chamber if there isn't one. Null on success, or what went wrong.
      */
-    fun restore(from: Uri, phrase: String, level: Int): String? {
+    fun restore(from: Uri, phrase: String, level: Int, wpm: Int): String? {
         val temp = File(app.cacheDir, "in-" + newName())
         try {
             busy.value = "Opening the backup"
             val src = app.contentResolver.openInputStream(from) ?: return "That file couldn't be read."
             src.use { s -> temp.outputStream().use { s.copyTo(it, 64 * 1024) } }
             var failed = 0
+            // Backups made before the speed counted are locked with phrase and brightness alone.
+            val secret = try {
+                Backup.read(temp, Keyring.secret(phrase, level, wpm), { _, _, _, _, _ -> throw Found() }, { })
+                Keyring.secret(phrase, level, wpm)
+            } catch (_: Found) {
+                Keyring.secret(phrase, level, wpm)
+            } catch (_: Backup.WrongSecret) {
+                Keyring.secret(phrase, level)
+            }
             Backup.read(
-                temp, Keyring.secret(phrase, level),
+                temp, secret,
                 onEntry = { i, count, meta, _, data ->
-                    if (session.value == null) create(phrase, level)?.let { throw IllegalStateException(it) }
+                    if (session.value == null) create(phrase, level, wpm)?.let { throw IllegalStateException(it) }
                     val s = session.value ?: throw IllegalStateException("Locked")
                     busy.value = "Moving in ${i + 1} of $count"
                     val o = JSONObject(meta)
@@ -634,10 +775,10 @@ object Chamber {
                 },
                 onThumb = { },
             )
-            if (session.value == null) create(phrase, level)?.let { return it }
+            if (session.value == null) create(phrase, level, wpm)?.let { return it }
             return if (failed == 0) null else "$failed items couldn't be brought in. The rest are here."
         } catch (_: Backup.WrongSecret) {
-            return "This phrase and brightness don't open that backup."
+            return "This phrase, brightness and speed don't open that backup."
         } catch (e: IllegalStateException) {
             return e.message ?: "That didn't work."
         } catch (_: Exception) {
@@ -648,3 +789,6 @@ object Chamber {
         }
     }
 }
+
+/** Thrown to stop reading a backup once it is known to open. */
+private class Found : RuntimeException()
