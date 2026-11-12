@@ -93,13 +93,12 @@ object Chamber {
 
     class Session(val opened: Keyring.Opened, val secret: String, val level: Int, val wpm: Int)
 
-    /** A phrase the torch was asked to hold, waiting for a yes before a chamber is made for it. */
-    class Offer(val phrase: String, val level: Int, val wpm: Int)
 
     val session = MutableStateFlow<Session?>(null)
     val items = MutableStateFlow<List<Item>>(emptyList())
     val prefs = MutableStateFlow(Prefs())
-    val offer = MutableStateFlow<Offer?>(null)
+    /** True only on a phone that has never been through the one-time setup. */
+    val needsSetup = MutableStateFlow(false)
 
     /** What a long job is doing right now ("Moving in 3 of 12"), or null. */
     val busy = MutableStateFlow<String?>(null)
@@ -137,11 +136,29 @@ object Chamber {
     private val gate = Any()
     private val thumbs = LruCache<String, Bitmap>(96)
 
+    private lateinit var settings: android.content.SharedPreferences
+
     fun init(context: Context) {
         app = context.applicationContext
         dir = File(app.noBackupFilesDir, "c").apply { mkdirs() }
         ring = Keyring(File(dir, "k"), PhoneBinder())
+        settings = app.getSharedPreferences("dottools", Context.MODE_PRIVATE)
+        // A phone that already has a chamber never sees the setup; nor does one that has been through it.
+        val seen = settings.getBoolean("intro", false)
+        needsSetup.value = !seen && !ring.exists()
+        if (!seen && ring.exists()) settings.edit().putBoolean("intro", true).apply()
         any = ring.exists()
+    }
+
+    /**
+     * Ends the one-time setup, chamber made or skipped. Either way the key file now exists, so its
+     * presence on a phone says nothing about whether a chamber was ever made.
+     */
+    fun finishSetup() {
+        try { ring.ensure() } catch (_: Exception) { }
+        any = ring.exists()
+        settings.edit().putBoolean("intro", true).apply()
+        needsSetup.value = false
     }
 
     // ------------------------------------------------------------ the way in
@@ -209,6 +226,30 @@ object Chamber {
         }
     }
 
+    /**
+     * Makes another chamber from inside this one, with its own key. It is sealed empty and left
+     * closed; it opens from the torch like any other. Null on success, or why not.
+     */
+    fun createAnother(phrase: String, level: Int, wpm: Int): String? {
+        synchronized(gate) {
+            if (session.value == null) return "The chamber is locked."
+            if (weight(phrase) < MIN_PHRASE) return "Use at least $MIN_PHRASE letters or numbers."
+            val secret = Keyring.secret(phrase, level, wpm)
+            return try {
+                if (ring.hint(secret) && ring.open(secret) != null) return "That key already opens a chamber."
+                val made = ring.create(secret)
+                val root = JSONObject().put("v", 1).put("prefs", JSONObject()).put("items", JSONArray())
+                Seal.write(indexFile(made), made.master, root.toString().toByteArray(Charsets.UTF_8))
+                made.master.fill(0)
+                null
+            } catch (_: Keyring.Full) {
+                "This phone can't hold another one."
+            } catch (_: Exception) {
+                "That didn't work."
+            }
+        }
+    }
+
     private fun enter(opened: Keyring.Opened, secret: String, level: Int, wpm: Int) {
         val (list, p) = loadIndex(opened)
         items.value = list
@@ -220,7 +261,6 @@ object Chamber {
     /** Closes the chamber. Never waits for anything, so it is safe from any thread. */
     fun lock() {
         session.value = null
-        offer.value = null
         items.value = emptyList()
         busy.value = null
         notice.value = null
@@ -229,7 +269,6 @@ object Chamber {
 
     /** The app is going to the background. */
     fun leaving() {
-        offer.value = null
         if (session.value != null && prefs.value.lockOnLeave && !away) lock()
     }
 
@@ -743,16 +782,16 @@ object Chamber {
     }
 
     /**
-     * Opens a sealed backup with this phrase and brightness and moves everything in it into the
-     * chamber they open, making that chamber if there isn't one. Null on success, or what went wrong.
+     * Opens a sealed backup with its phrase, brightness and speed, and moves everything in it into
+     * the open chamber. Null on success, or what went wrong.
      */
     fun restore(from: Uri, phrase: String, level: Int, wpm: Int): String? {
+        val start = session.value ?: return "The chamber is locked."
         val temp = File(app.cacheDir, "in-" + newName())
         try {
             busy.value = "Opening the backup"
             val src = app.contentResolver.openInputStream(from) ?: return "That file couldn't be read."
             src.use { s -> temp.outputStream().use { s.copyTo(it, 64 * 1024) } }
-            var failed = 0
             // Backups made before the speed counted are locked with phrase and brightness alone.
             val secret = try {
                 Backup.read(temp, Keyring.secret(phrase, level, wpm), { _, _, _, _, _ -> throw Found() }, { })
@@ -762,27 +801,27 @@ object Chamber {
             } catch (_: Backup.WrongSecret) {
                 Keyring.secret(phrase, level)
             }
+            var failed = 0
+            var brought = 0
             Backup.read(
                 temp, secret,
                 onEntry = { i, count, meta, _, data ->
-                    if (session.value == null) create(phrase, level, wpm)?.let { throw IllegalStateException(it) }
-                    val s = session.value ?: throw IllegalStateException("Locked")
-                    busy.value = "Moving in ${i + 1} of $count"
+                    if (session.value !== start) throw IllegalStateException("Locked")
+                    busy.value = "Bringing in ${i + 1} of $count"
                     val o = JSONObject(meta)
                     val kind = Kind.entries.firstOrNull { it.name == o.optString("kind") }
-                    val item = seal(s, o.optString("name", "File"), o.optString("mime", "application/octet-stream"), o.optLong("added"), data, kind)
-                    if (item == null) failed++
+                    val item = seal(start, o.optString("name", "File"), o.optString("mime", "application/octet-stream"), o.optLong("added"), data, kind)
+                    if (item == null) failed++ else brought++
                 },
                 onThumb = { },
             )
-            if (session.value == null) create(phrase, level, wpm)?.let { return it }
-            return if (failed == 0) null else "$failed items couldn't be brought in. The rest are here."
+            return if (failed == 0) null else "$brought brought in, $failed couldn't be"
         } catch (_: Backup.WrongSecret) {
-            return "This phrase, brightness and speed don't open that backup."
+            return "That key doesn't open this backup"
         } catch (e: IllegalStateException) {
             return e.message ?: "That didn't work."
         } catch (_: Exception) {
-            return "That file isn't a Dot Tools backup, or it is damaged."
+            return "Not a Dot Tools backup, or it is damaged"
         } finally {
             temp.delete()
             busy.value = null

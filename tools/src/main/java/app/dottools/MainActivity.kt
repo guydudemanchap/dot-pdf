@@ -29,7 +29,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import app.dottools.chamber.Chamber
 import app.dottools.chamber.ChamberHost
-import app.dottools.chamber.NewChamberScreen
+import app.dottools.chamber.ChamberSetup
 import app.dottools.data.Settings
 import app.dottools.data.ToolId
 import app.dottools.engine.Trail
@@ -155,14 +155,13 @@ class MainActivity : ComponentActivity() {
         val current by route
         val home = { route.value = Route.Home }
         val session by Chamber.session.collectAsState()
-        val offer by Chamber.offer.collectAsState()
-        val pending = offer
+        val setup by Chamber.needsSetup.collectAsState()
         if (session != null) {
             ChamberHost()
             return
         }
-        if (pending != null) {
-            NewChamberScreen(pending)
+        if (setup) {
+            ChamberSetup()
             return
         }
         BackHandler(enabled = current != Route.Home) { home() }

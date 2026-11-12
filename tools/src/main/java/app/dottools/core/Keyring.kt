@@ -96,6 +96,11 @@ class Keyring(private val file: File, private val binder: Binder, private val it
         return binder.mac(slow).also { slow.fill(0) }
     }
 
+    /** Writes an empty key file (eight random slots) if there is none, so every phone has one. */
+    fun ensure() {
+        if (!exists()) save(fresh())
+    }
+
     /** How many chambers there are. */
     fun count(): Int = load()?.let { Integer.bitCount(it.used) } ?: 0
 

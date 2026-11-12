@@ -708,6 +708,18 @@ private fun ChamberSettings(onBack: () -> Unit) {
     var wpm by remember { mutableIntStateOf(session?.wpm ?: 8) }
     var said by remember { mutableStateOf<String?>(null) }
     var backupSaid by remember { mutableStateOf<String?>(null) }
+    var anotherSaid by remember { mutableStateOf<String?>(null) }
+    val another = remember { KeyInput() }
+    val incoming = remember { KeyInput(level = session?.level ?: Torch.maxLevel) }
+    val opener = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        Chamber.away = false
+        if (uri != null) scope.launch {
+            val k = incoming
+            val problem = withContext(Dispatchers.IO) { Chamber.restore(uri, k.phrase, k.level, k.wpm) }
+            backupSaid = problem ?: "Brought in."
+            if (problem == null) k.phrase = ""
+        }
+    }
 
     val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         Chamber.away = false
@@ -771,9 +783,24 @@ private fun ChamberSettings(onBack: () -> Unit) {
                 }
             }
             Card {
-                Title("A second chamber")
+                Title("Another chamber")
                 Spacer(Modifier.height(6.dp))
-                Body("In the torch, hold Flash message with a different phrase.", color = p.muted, size = 13.sp)
+                Body("Its own key, its own contents. Neither shows the other exists.", color = p.muted, size = 13.sp)
+                Spacer(Modifier.height(12.dp))
+                KeyFields(another, "Its phrase")
+                Spacer(Modifier.height(12.dp))
+                HoldButton("Hold to seal it", Modifier.fillMaxWidth(), enabled = another.ready) {
+                    val k = another
+                    scope.launch {
+                        val problem = withContext(Dispatchers.IO) { Chamber.createAnother(k.phrase, k.level, k.wpm) }
+                        anotherSaid = problem ?: "Sealed. It opens from the torch with its own key."
+                        if (problem == null) k.phrase = ""
+                    }
+                }
+                anotherSaid?.let {
+                    Spacer(Modifier.height(10.dp))
+                    Body(it, color = p.accent, size = 13.sp)
+                }
             }
             Card {
                 Title("Sealed backup")
@@ -783,6 +810,17 @@ private fun ChamberSettings(onBack: () -> Unit) {
                 DotButton("Save a sealed backup", Modifier.fillMaxWidth(), icon = Icons.OpenOut) {
                     Chamber.away = true
                     saver.launch("signal-log.bin")
+                }
+                Spacer(Modifier.height(16.dp))
+                Hairline()
+                Spacer(Modifier.height(14.dp))
+                Label("BRING ONE IN · ITS KEY")
+                Spacer(Modifier.height(10.dp))
+                KeyFields(incoming, "The backup's phrase")
+                Spacer(Modifier.height(12.dp))
+                DotButton("Choose the backup", Modifier.fillMaxWidth(), enabled = incoming.phrase.isNotBlank()) {
+                    Chamber.away = true
+                    opener.launch(arrayOf("*/*"))
                 }
                 backupSaid?.let {
                     Spacer(Modifier.height(10.dp))
@@ -808,99 +846,93 @@ private fun ChamberSettings(onBack: () -> Unit) {
     }
 }
 
-// ---------------------------------------------------------------- making one
+// ---------------------------------------------------------------- keys
 
-/** Shown after Flash message is held with a phrase that opens nothing: the offer to make a chamber for it. */
+/** A phrase, a brightness and a speed: everything a chamber's key is made of. */
+private class KeyInput(phrase: String = "", level: Int = Torch.maxLevel, wpm: Int = 8) {
+    var phrase by mutableStateOf(phrase)
+    var level by mutableIntStateOf(level)
+    var wpm by mutableIntStateOf(wpm)
+    val ready: Boolean get() = Chamber.weight(phrase) >= Chamber.MIN_PHRASE
+}
+
 @Composable
-fun NewChamberScreen(offer: Chamber.Offer) {
+private fun KeyFields(key: KeyInput, hint: String) {
+    PrivateBox(key.phrase, { key.phrase = it }, hint)
+    if (Torch.maxLevel > 1) {
+        Spacer(Modifier.height(14.dp))
+        Label("BRIGHTNESS · ${key.level} OF ${Torch.maxLevel}")
+        val steps = (Torch.maxLevel - 1).coerceAtLeast(1)
+        DotSlider((key.level - 1f) / steps, { f -> key.level = 1 + (f * steps).roundToInt() }, steps = steps, description = "Brightness")
+    }
+    Spacer(Modifier.height(14.dp))
+    Label("SPEED")
+    Spacer(Modifier.height(8.dp))
+    Segmented(Speeds, key.wpm, Modifier.fillMaxWidth()) { key.wpm = it }
+}
+
+// ---------------------------------------------------------------- the first one
+
+/**
+ * The one time Dot Tools mentions a chamber outside one: the first time it opens on a phone
+ * that has none. Seal one or skip; either way this screen never appears again, and from then on
+ * everything about chambers is inside them.
+ */
+@Composable
+fun ChamberSetup() {
     val p = LocalPalette.current
     val scope = rememberCoroutineScope()
-    val focus = LocalFocusManager.current
-    val busy by Chamber.busy.collectAsState()
+    val key = remember { KeyInput() }
     var said by remember { mutableStateOf<String?>(null) }
     var working by remember { mutableStateOf(false) }
-    val phrase = Morse.normalize(offer.phrase)
-    val longEnough = Chamber.weight(phrase) >= Chamber.MIN_PHRASE
-    val close = { Chamber.offer.value = null }
-
-    LaunchedEffect(Unit) { focus.clearFocus(force = true) }
-    BackHandler(onBack = close)
-
-    val opener = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        Chamber.away = false
-        if (uri != null) scope.launch {
-            working = true
-            val problem = withContext(Dispatchers.IO) { Chamber.restore(uri, offer.phrase, offer.level, offer.wpm) }
-            working = false
-            if (Chamber.session.value != null) {
-                if (problem != null) Chamber.notice.value = problem
-                Chamber.offer.value = null
-            } else {
-                said = problem
-            }
+    val injected by Chamber.qaMessage.collectAsState()
+    LaunchedEffect(injected) {
+        injected?.let {
+            key.phrase = it
+            Chamber.qaMessage.value = null
         }
     }
 
-    Box(Modifier.fillMaxSize().background(p.bg).statusBarsPadding().navigationBarsPadding()) {
+    Box(Modifier.fillMaxSize().background(p.bg).statusBarsPadding().navigationBarsPadding().imePadding()) {
         Column(Modifier.fillMaxSize()) {
-            ScreenHeader("NEW CHAMBER", close)
             Column(
                 Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                Row(Modifier.padding(top = 26.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("CHAMBER", style = TextStyle(fontFamily = DotoFamily, fontWeight = FontWeight.Bold, fontSize = 30.sp, color = p.fg))
+                    Spacer(Modifier.width(8.dp))
+                    Box(Modifier.size(9.dp).clip(CircleShape).background(p.accent))
+                }
+                Body("A sealed space behind the torch. Set its key once; this screen won't appear again.", color = p.muted, size = 14.sp)
                 Card {
-                    Label("THE KEY")
-                    Spacer(Modifier.height(10.dp))
-                    Text(phrase, style = TextStyle(fontFamily = DotoFamily, fontWeight = FontWeight.Bold, fontSize = 26.sp, color = p.accent))
-                    Spacer(Modifier.height(14.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                        KeyPart("BRIGHTNESS", if (Torch.maxLevel > 1) "${offer.level} OF ${Torch.maxLevel}" else "ONLY ONE")
-                        KeyPart("SPEED", Chamber.speedName(offer.wpm))
-                    }
+                    KeyFields(key, "Phrase")
                 }
-                Body("All three open it. Forget one and there is no way back in.", color = p.muted, size = 14.sp)
-                if (!longEnough) {
-                    Body("Use at least ${Chamber.MIN_PHRASE} letters or numbers.", color = p.accent, size = 14.sp)
-                }
+                Body("To open it: same brightness and speed, the phrase in the Morse box, Flash message.", color = p.muted, size = 13.sp)
                 said?.let { Body(it, color = p.accent, size = 14.sp) }
             }
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                HoldButton("Hold to seal a new chamber", Modifier.fillMaxWidth(), enabled = longEnough && !working) {
+                HoldButton("Hold to seal", Modifier.fillMaxWidth(), enabled = key.ready && !working) {
                     working = true
+                    val phrase = key.phrase
+                    val level = key.level
+                    val wpm = key.wpm
                     scope.launch {
-                        val problem = withContext(Dispatchers.IO) { Chamber.create(offer.phrase, offer.level, offer.wpm) }
+                        val problem = withContext(Dispatchers.IO) { Chamber.create(phrase, level, wpm) }
                         working = false
-                        if (problem == null) Chamber.offer.value = null else said = problem
+                        if (problem == null) Chamber.finishSetup() else said = problem
                     }
                 }
-                DotButton("Bring in a sealed backup", Modifier.fillMaxWidth(), enabled = longEnough && !working) {
-                    Chamber.away = true
-                    opener.launch(arrayOf("*/*"))
-                }
+                DotButton("Skip", Modifier.fillMaxWidth(), enabled = !working) { Chamber.finishSetup() }
             }
         }
-        val doing = busy ?: if (working) "Sealing" else null
-        if (doing != null) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.82f))
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { },
-                contentAlignment = Alignment.Center,
-            ) {
+        if (working) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.82f)), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     BusyDots()
-                    Label(doing, color = p.fg, size = 12.sp)
+                    Label("Sealing", color = p.fg, size = 12.sp)
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun KeyPart(label: String, value: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Label(label)
-        Label(value, color = LocalPalette.current.fg, size = 13.sp)
     }
 }

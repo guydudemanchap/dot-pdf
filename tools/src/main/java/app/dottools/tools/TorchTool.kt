@@ -424,9 +424,10 @@ private fun MorseCard(sending: Boolean, pos: Int) {
     // keep nothing skip the check entirely, so an ordinary message starts at once.
     var checking by remember { mutableStateOf(false) }
     fun flash() = Torch.play(MORSE, Morse.timeline(message, Morse.unitMs(wpm)), repeat = loop)
-    fun send(held: Boolean) {
+    // Pressed or held, the button does the same thing: open what this key opens, or flash the message.
+    fun send() {
         if (checking || text.isEmpty()) return
-        if (!held && !Chamber.any) {
+        if (!Chamber.any) {
             flash()
             return
         }
@@ -437,19 +438,12 @@ private fun MorseCard(sending: Boolean, pos: Int) {
         scope.launch {
             val opened = withContext(Dispatchers.IO) { Chamber.knock(typed, at, speed) }
             checking = false
-            when {
-                opened -> {
-                    message = ""
-                    focus.clearFocus(force = true)
-                    keyboard?.hide()
-                }
-                held -> {
-                    message = ""
-                    focus.clearFocus(force = true)
-                    keyboard?.hide()
-                    Chamber.offer.value = Chamber.Offer(typed, at, speed)
-                }
-                else -> flash()
+            if (opened) {
+                message = ""
+                focus.clearFocus(force = true)
+                keyboard?.hide()
+            } else {
+                flash()
             }
         }
     }
@@ -517,9 +511,8 @@ private fun MorseCard(sending: Boolean, pos: Int) {
             primary = !sending,
             enabled = sending || text.isNotEmpty(),
             touch = if (sending) Touch.DETENT else Touch.CONFIRM,
-            onLongClick = if (sending || text.isEmpty()) null else ({ send(held = true) }),
         ) {
-            if (sending) Torch.stopSignal() else send(held = false)
+            if (sending) Torch.stopSignal() else send()
         }
     }
 }

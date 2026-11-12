@@ -26,6 +26,72 @@ W=${SIZE%x*}
 H=${SIZE#*x}
 log "screen ${W}x${H}"
 
+# ---------------------------------------------------------------- finding things on screen
+# Reads the screen the way a screen reader does and finds a piece of text on it.
+ui_dump() {
+  for i in 1 2 3; do
+    adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && adb shell cat /sdcard/ui.xml 2>/dev/null | sed 's/>/>\n/g' > "$OUT/ui.xml" && [ -s "$OUT/ui.xml" ] && return 0
+    sleep 1
+  done
+  return 1
+}
+has_text() { ui_dump && grep -qF -e "text=\"$1\"" -e "content-desc=\"$1\"" "$OUT/ui.xml"; }
+center_of() {
+  ui_dump || return 1
+  local b
+  b=$( { grep -F "text=\"$1\"" "$OUT/ui.xml"; grep -F "content-desc=\"$1\"" "$OUT/ui.xml"; } | head -1 | grep -oE 'bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' | grep -oE '[0-9]+' | tr '\n' ' ')
+  [ -n "$b" ] || return 1
+  set -- $b
+  echo "$(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))"
+}
+tap_text() { local c; c=$(center_of "$1") || { echo "   (no \"$1\" on screen)"; return 1; }; echo "   tap \"$1\" at $c"; adb shell input tap $c; }
+hold_text() { local c; c=$(center_of "$1") || { echo "   (no \"$1\" on screen)"; return 1; }; adb shell input swipe $c $c "${2:-1700}"; }
+CHAMBER_FAIL=0
+expect() { if has_text "$1"; then echo "   ok: $2"; else echo "!! $2 (expected \"$1\" on screen)"; CHAMBER_FAIL=1; fi; }
+expect_not() { if has_text "$1"; then echo "!! $2 (\"$1\" should not be on screen)"; CHAMBER_FAIL=1; else echo "   ok: $2"; fi; }
+to_morse() {
+  # Through another tool first, so the Morse box always starts empty.
+  open_tool COUNTER
+  sleep 1
+  open_tool TORCH
+  sleep 2
+  to_bottom
+}
+# Scrolls to the end of a screen, whatever its length.
+to_bottom() {
+  for i in 1 2 3; do
+    adb shell input swipe $((W / 2)) $((H * 3 / 4)) $((W / 2)) $((H / 5)) 300
+    sleep 0.6
+  done
+  sleep 0.8
+}
+# Puts a message in the Morse box. (Typing through adb lands on whatever has keyboard focus,
+# which on the emulator is the Back button, so the debug build takes the text directly.)
+type_message() {
+  qa --es morse "$1"
+  sleep 1.2
+}
+
+log "first launch: the one-time chamber setup"
+qa --es chamber qa
+adb shell am start -W -n "$PKG/.MainActivity" >/dev/null
+sleep 4
+shot 00-setup
+expect "HOLD TO SEAL" "the first launch offers the one-time setup"
+type_message "HE_IS_ALIVE"
+hold_text "HOLD TO SEAL" 2200
+sleep 4
+shot 00b-sealed
+expect "MOVE IN" "sealing at setup opens the new chamber"
+qa --es chamber lock
+sleep 1.5
+adb shell input keyevent KEYCODE_HOME
+sleep 1
+adb shell am start -W -n "$PKG/.MainActivity" >/dev/null
+sleep 2.5
+expect_not "HOLD TO SEAL" "the setup never appears again"
+
+
 log "home"
 adb shell am start -W -n "$PKG/.MainActivity" >/dev/null
 sleep 4
@@ -95,52 +161,6 @@ adb shell input swipe $((W / 2)) $((H * 3 / 4)) $((W / 2)) $((H / 5)) 400
 sleep 1.5
 shot app-TORCH-morse
 
-# ---------------------------------------------------------------- finding things on screen
-# Reads the screen the way a screen reader does and finds a piece of text on it.
-ui_dump() {
-  for i in 1 2 3; do
-    adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && adb shell cat /sdcard/ui.xml 2>/dev/null | sed 's/>/>\n/g' > "$OUT/ui.xml" && [ -s "$OUT/ui.xml" ] && return 0
-    sleep 1
-  done
-  return 1
-}
-has_text() { ui_dump && grep -qF -e "text=\"$1\"" -e "content-desc=\"$1\"" "$OUT/ui.xml"; }
-center_of() {
-  ui_dump || return 1
-  local b
-  b=$( { grep -F "text=\"$1\"" "$OUT/ui.xml"; grep -F "content-desc=\"$1\"" "$OUT/ui.xml"; } | head -1 | grep -oE 'bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' | grep -oE '[0-9]+' | tr '\n' ' ')
-  [ -n "$b" ] || return 1
-  set -- $b
-  echo "$(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))"
-}
-tap_text() { local c; c=$(center_of "$1") || { echo "   (no \"$1\" on screen)"; return 1; }; echo "   tap \"$1\" at $c"; adb shell input tap $c; }
-hold_text() { local c; c=$(center_of "$1") || { echo "   (no \"$1\" on screen)"; return 1; }; adb shell input swipe $c $c "${2:-1700}"; }
-CHAMBER_FAIL=0
-expect() { if has_text "$1"; then echo "   ok: $2"; else echo "!! $2 (expected \"$1\" on screen)"; CHAMBER_FAIL=1; fi; }
-expect_not() { if has_text "$1"; then echo "!! $2 (\"$1\" should not be on screen)"; CHAMBER_FAIL=1; else echo "   ok: $2"; fi; }
-to_morse() {
-  # Through another tool first, so the Morse box always starts empty.
-  open_tool COUNTER
-  sleep 1
-  open_tool TORCH
-  sleep 2
-  to_bottom
-}
-# Scrolls to the end of a screen, whatever its length.
-to_bottom() {
-  for i in 1 2 3; do
-    adb shell input swipe $((W / 2)) $((H * 3 / 4)) $((W / 2)) $((H / 5)) 300
-    sleep 0.6
-  done
-  sleep 0.8
-}
-# Puts a message in the Morse box. (Typing through adb lands on whatever has keyboard focus,
-# which on the emulator is the Back button, so the debug build takes the text directly.)
-type_message() {
-  qa --es morse "$1"
-  sleep 1.2
-}
-
 log "trail: a real walk fed through the emulator's GPS"
 qa --es place "WELL,27.98920,86.92610"
 open_tool TRAIL
@@ -194,31 +214,25 @@ if has_text "O"; then echo "   ok: tapping · · · – – – · · · on the 
 tap_text "TYPE"
 sleep 1
 
-log "chamber: an ordinary message just flashes"
-qa --es chamber qa
+log "chamber: holding Flash message never shows anything about a chamber"
 to_morse
 shot chamber-00a-morse-box
-type_message "HE_IS_ALIVE"
-shot chamber-00-typed
-ui_dump && cp "$OUT/ui.xml" "$OUT/ui-morse.xml"
-grep -F 'text="FLASH MESSAGE"' "$OUT/ui.xml" | head -3 | cut -c1-600
-tap_text "FLASH MESSAGE"
-sleep 2
-expect_not "MOVE IN" "with no chamber, the phrase opens nothing"
-
-log "chamber: holding Flash message offers to make one"
-adb shell input keyevent KEYCODE_HOME
+type_message "HE_IS_DEAD"
+hold_text "FLASH MESSAGE" 1400
+sleep 2.5
+shot chamber-01-held
+expect_not "NEW CHAMBER" "holding Flash message offers nothing"
+expect_not "MOVE IN" "held with another phrase, nothing opens"
+tap_text "STOP" >/dev/null 2>&1 || true
 sleep 1
+
+log "chamber: held or pressed, the right key opens it"
 to_morse
 type_message "HE_IS_ALIVE"
 hold_text "FLASH MESSAGE" 1400
-sleep 2.5
-shot chamber-01-offer
-expect "NEW CHAMBER" "holding Flash message with a phrase shows the offer"
-hold_text "HOLD TO SEAL A NEW CHAMBER" 2200
-sleep 4
-shot chamber-02-empty
-expect "MOVE IN" "holding to seal opens a new, empty chamber"
+sleep 3
+shot chamber-02-open
+expect "MOVE IN" "held with the key, it opens, the same as a press"
 
 log "chamber: contents and every viewer"
 qa --es chamber fill
