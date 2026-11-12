@@ -159,9 +159,10 @@ fun PressKey(
                 }
             }
             .pointerInput(enabled) {
+                // The press is only taken once it's clearly a press: a finger that moves is
+                // scrolling the screen, and is left to do so.
                 awaitEachGesture {
-                    val down = awaitFirstDown()
-                    down.consume()
+                    val down = awaitFirstDown(requireUnconsumed = false)
                     if (!enabled) {
                         Haptics.play(view, Touch.REJECT)
                         return@awaitEachGesture
@@ -169,20 +170,21 @@ fun PressKey(
                     pressed = true
                     Haptics.play(view, Touch.TICK)
                     val h = hold
-                    var held = false
                     try {
-                        val up = if (h != null) {
-                            withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { waitUp(down.id) }
+                        val outcome = if (h != null) {
+                            withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { follow(down, viewConfiguration.touchSlop) }
                         } else {
-                            waitUp(down.id)
+                            follow(down, viewConfiguration.touchSlop)
                         }
-                        if (up == null && h != null) {
-                            held = true
-                            Haptics.play(view, Touch.PRESS)
-                            h()
-                            waitUp(down.id)
-                        } else if (up == true && !held) {
-                            click()
+                        when (outcome) {
+                            null -> {
+                                // Held still long enough: the hold action, then wait for the finger to lift.
+                                Haptics.play(view, Touch.PRESS)
+                                h?.invoke()
+                                waitUp(down.id)
+                            }
+                            Press.UP_INSIDE -> click()
+                            else -> Unit
                         }
                     } finally {
                         pressed = false
@@ -204,5 +206,24 @@ private suspend fun androidx.compose.ui.input.pointer.AwaitPointerEventScope.wai
             return inside
         }
         c.consume()
+    }
+}
+
+private enum class Press { UP_INSIDE, UP_OUTSIDE, MOVED }
+
+/** Follows one finger until it lifts or starts to scroll. Nothing is consumed, so a scroll can take over. */
+private suspend fun androidx.compose.ui.input.pointer.AwaitPointerEventScope.follow(
+    down: androidx.compose.ui.input.pointer.PointerInputChange,
+    slop: Float,
+): Press {
+    while (true) {
+        val ev = awaitPointerEvent()
+        val c = ev.changes.firstOrNull { it.id == down.id } ?: return Press.MOVED
+        if (c.isConsumed) return Press.MOVED
+        if (!c.pressed) {
+            val inside = c.position.x in 0f..size.width.toFloat() && c.position.y in 0f..size.height.toFloat()
+            return if (inside) Press.UP_INSIDE else Press.UP_OUTSIDE
+        }
+        if ((c.position - down.position).getDistance() > slop) return Press.MOVED
     }
 }
