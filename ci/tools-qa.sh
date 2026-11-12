@@ -204,7 +204,7 @@ ui_dump && cp "$OUT/ui.xml" "$OUT/ui-morse.xml"
 grep -F 'text="FLASH MESSAGE"' "$OUT/ui.xml" | head -3 | cut -c1-600
 tap_text "FLASH MESSAGE"
 sleep 2
-expect_not "FROM PHONE" "with no chamber, the phrase opens nothing"
+expect_not "MOVE IN" "with no chamber, the phrase opens nothing"
 
 log "chamber: holding Flash message offers to make one"
 adb shell input keyevent KEYCODE_HOME
@@ -218,7 +218,7 @@ expect "NEW CHAMBER" "holding Flash message with a phrase shows the offer"
 hold_text "HOLD TO SEAL A NEW CHAMBER" 2200
 sleep 4
 shot chamber-02-empty
-expect "FROM PHONE" "holding to seal opens a new, empty chamber"
+expect "MOVE IN" "holding to seal opens a new, empty chamber"
 
 log "chamber: contents and every viewer"
 qa --es chamber fill
@@ -301,12 +301,12 @@ log "chamber: Lock goes back to the torch, and only the phrase reopens it"
 tap_text "Lock chamber"
 sleep 2.5
 shot chamber-10-locked
-expect_not "FROM PHONE" "Lock closes the chamber"
+expect_not "MOVE IN" "Lock closes the chamber"
 to_morse
 type_message "HE_IS_DEAD"
 tap_text "FLASH MESSAGE"
 sleep 2.5
-expect_not "FROM PHONE" "a different phrase opens nothing"
+expect_not "MOVE IN" "a different phrase opens nothing"
 adb shell input keyevent KEYCODE_HOME
 sleep 1
 to_morse
@@ -314,8 +314,8 @@ type_message "HE_IS_ALIVE"
 tap_text "FLASH MESSAGE"
 sleep 4
 shot chamber-11-reopened
-expect "FROM PHONE" "the phrase opens the chamber again, with its contents"
-if has_text "05"; then echo "   ok: the five photos are still inside"; else echo "!! the reopened chamber lost its contents"; CHAMBER_FAIL=1; fi
+expect "MOVE IN" "the phrase opens the chamber again, with its contents"
+if has_text "06"; then echo "   ok: all six photos are still inside"; else echo "!! the reopened chamber lost its contents"; CHAMBER_FAIL=1; fi
 
 log "chamber: leaving the app locks it"
 adb shell input keyevent KEYCODE_HOME
@@ -323,7 +323,7 @@ sleep 2
 adb shell am start -W -n "$PKG/.MainActivity" >/dev/null
 sleep 2.5
 shot chamber-12-after-leaving
-expect_not "FROM PHONE" "leaving the app locks the chamber"
+expect_not "MOVE IN" "leaving the app locks the chamber"
 adb shell "run-as $PKG sh -c 'cat no_backup/c/* 2>/dev/null'" < /dev/null > "$OUT/chamber-raw.bin" 2>/dev/null || true
 echo "   chamber files hold $(wc -c < "$OUT/chamber-raw.bin") bytes"
 if grep -aq "Meet at the well\|route notes\|IMG_20\|Sealed document\|JFIF" "$OUT/chamber-raw.bin"; then

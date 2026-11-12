@@ -51,19 +51,21 @@ Install it the same way: tap the newest `DotTools-<number>.apk` on the Releases 
 
 ## Chamber
 
-A sealed space for photos, videos, files and notes, behind the torch. Nothing on any screen says it is there.
+A sealed space for photos, videos, voice notes, files and notes, behind the torch. Nothing on any screen says it is there.
 
-- **Make one:** in Torch, set the brightness, type a phrase in the Morse box, then press and hold **Flash message**. Hold again on the next screen to seal it.
-- **Open it:** the same brightness, the same phrase, then press **Flash message**. With any other phrase or brightness the torch simply flashes the message, as it always has.
-- **Inside:** move in any file from the phone, write notes, and look at photos, videos, sound, PDFs and text without leaving. Videos play straight from their sealed form; no readable copy is made. Screenshots are blocked and the chamber does not appear in recent apps.
-- **Locks itself** when you leave the app or the screen turns off (optional), with the Lock button, with Back, or by shaking the phone (optional).
+- **Make one:** in Torch, set the brightness and the speed, put a phrase in the Morse box, then press and hold **Flash message**. Hold again on the next screen to seal it.
+- **Open it:** the same brightness, the same speed, the same phrase, then press **Flash message**. With anything else the torch simply flashes the message. Chambers made before the speed counted open once without it, and from then on the speed they were opened at is part of the key.
+- **Type or tap:** the Morse box takes typing or taps on a key (short tap for a dot, longer for a dash; a pause ends the letter, with a code chart one tap away). Typing uses a text box the keyboard is told not to learn from, so the phrase never turns up in its suggestions or anything it syncs.
+- **Inside:** tabs for photos, videos, audio, files and notes. Move in any file from the phone; take photos with the chamber's own camera (straight from the camera to a sealed file, never in the gallery); record voice notes (sealed as they record); write notes. Swipe between photos and videos, tap for full screen, pinch or double-tap to zoom. Hold any item to choose several, then move them out to a folder or delete them. Sound, PDFs and text open inside too. Screenshots are blocked and the chamber does not appear in recent apps.
+- **Moving in:** the screen stays awake while big files are sealed. Removing the originals afterwards uses Android's own delete prompt, which works for anything stored on the phone; copies in a cloud stay there.
+- **Locks itself** when you leave the app (optional), after a minute or five untouched (or never), with the lock button, with Back, or by shaking the phone (optional).
 - **A second chamber:** a different phrase makes a different chamber. Neither shows that the other exists. Up to eight.
-- **Sealed backup:** one locked file with everything in a chamber, to keep anywhere. It opens only in Dot Tools with the phrase and brightness the chamber had when the backup was made: type them in Torch, hold Flash message, and choose Bring in a sealed backup.
-- **No way back in.** Forget the phrase or its brightness, or uninstall Dot Tools, and that chamber is gone for good. A sealed backup is the only spare.
+- **Sealed backup:** one locked file with everything in a chamber, to keep anywhere. It opens only in Dot Tools with the phrase, brightness and speed the chamber had when the backup was made: put them in Torch, hold Flash message, and choose Bring in a sealed backup.
+- **No way back in.** Forget the phrase, the brightness or the speed, or uninstall Dot Tools, and that chamber is gone for good. A sealed backup is the only spare.
 
-How it is protected: every item is encrypted with its own key (AES-256-GCM, in 64 KB pieces). Those keys sit in an index encrypted with the chamber's master key. The master key is unwrapped only by the phrase and brightness, run through a slow function (PBKDF2, 200,000 rounds) and then through a key held in the phone's secure hardware, so files copied off the phone can't be attacked by guessing phrases on a faster computer. The chamber's files are left out of Android's cloud backup. Dot Tools has no internet permission, so nothing in it can be sent anywhere.
+How it is protected: every item is encrypted with its own key (AES-256-GCM, in 64 KB pieces). Those keys sit in an index encrypted with the chamber's master key. The master key is unwrapped only by the phrase, brightness and speed, run through a slow function (PBKDF2, 200,000 rounds) and then through a key held in the phone's secure hardware, so files copied off the phone can't be attacked by guessing phrases on a faster computer. The chamber's files are left out of Android's cloud backup. Dot Tools has no internet permission, so nothing in it can be sent anywhere. It asks for the camera only when the chamber's camera is first opened.
 
-What it does not protect against: someone who watches you type the phrase; a phone that is already compromised; originals you moved in but that were already backed up to a cloud. Removing the original after moving in asks Android to delete it, which is not a secure wipe.
+What it does not protect against: someone who watches you put the phrase in; a phone that is already compromised; originals you moved in but that were already backed up to a cloud. Removing an original is a normal delete, not a secure wipe.
 
 ## Edge panel
 
@@ -93,4 +95,4 @@ Kotlin and Jetpack Compose, Android's PdfRenderer for drawing pages, [PdfBox-And
 
 ## Signing
 
-`keystore/dotpdf.jks` signs every build so updates install over each other. Keep this repository private; anyone with the key could sign an app that replaces this one.
+Every build is signed with the same key so updates install over each other. The key lives in GitHub's secret storage: `DOT_KEYSTORE_BASE64` (the key file, base64) and `DOT_KEYSTORE_PASSWORD`, under Settings › Secrets and variables › Actions. The workflows decode it for each build. Until those secrets exist, builds fall back to the old copy in `keystore/`, which is removed once they do. Anyone with the key could sign an app that replaces Dot Tools and opens its chamber, so it must never be shared.

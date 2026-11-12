@@ -563,7 +563,7 @@ private fun ChamberList(
             }
         } else {
             Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AddTile(Icons.Plus, "From phone", Modifier.weight(1f), primary = true) {
+                AddTile(Icons.Plus, "Move in", Modifier.weight(1f), primary = true) {
                     Chamber.away = true
                     picker.launch(arrayOf("*/*"))
                 }
