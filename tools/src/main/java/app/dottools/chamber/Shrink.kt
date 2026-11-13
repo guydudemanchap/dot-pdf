@@ -141,18 +141,30 @@ object Shrink {
      * Shrinks [item] and seals the result in its place. Returns the new item, or null if it couldn't
      * be done (the original is then left as it was). Cancelling stops it and keeps the original.
      */
+    /** Only the emulator check hears why something failed; a real phone keeps quiet. */
+    private fun note(what: String, e: Throwable? = null) {
+        if (Chamber.qa) android.util.Log.w("DotShrink", what, e)
+    }
+
     @RequiresApi(30)
     suspend fun run(context: Context, item: Chamber.Item, level: Level, onProgress: (Float) -> Unit): Chamber.Item? {
-        val facts = withContext(Dispatchers.IO) { facts(item) } ?: return null
+        val facts = withContext(Dispatchers.IO) { facts(item) } ?: return null.also { note("no facts") }
         val plan = plan(facts, level)
+        note("plan ${facts.width}x${facts.height} ${facts.fps}fps v=${facts.videoBitrate} a=${facts.audioBitrate} -> short=${plan.shortSide} v=${plan.videoBitrate} est=${plan.estimate} worth=${plan.worth}")
         if (!plan.worth) return null
         val made = Os.memfd_create("shrink", 0)
         val out = try { ParcelFileDescriptor.dup(made) } finally { Os.close(made) }
         try {
-            withContext(Dispatchers.Main) { encode(context, item, plan, "/proc/self/fd/${out.fd}", onProgress) }
+            try {
+                withContext(Dispatchers.Main) { encode(context, item, plan, "/proc/self/fd/${out.fd}", onProgress) }
+            } catch (e: Exception) {
+                note("encode failed", e)
+                throw e
+            }
             return withContext(Dispatchers.IO) {
                 Os.lseek(out.fileDescriptor, 0, OsConstants.SEEK_SET)
                 val length = Os.fstat(out.fileDescriptor).st_size
+                note("encoded $length bytes from ${item.size}")
                 // Only worth keeping if it really came out smaller.
                 if (length <= 0 || length >= item.size) return@withContext null
                 ParcelFileDescriptor.AutoCloseInputStream(ParcelFileDescriptor.dup(out.fileDescriptor)).use { Chamber.replace(item, it) }

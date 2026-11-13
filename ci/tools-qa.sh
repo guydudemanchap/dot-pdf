@@ -305,6 +305,7 @@ shot chamber-04v2-shrunk
 after=$(ui_dump && grep -o 'text="[0-9.]* [KMG]B · [^"]*"' "$OUT/ui.xml" | head -1)
 echo "   after: $after"
 if [ "$shrunk" = yes ]; then echo "   ok: the video was made smaller and sealed in its place"; else echo "!! the video wasn't made smaller"; CHAMBER_FAIL=1; fi
+adb logcat -d 2>/dev/null | grep -E "DotShrink|TransformerInternal|ExportException|Caused by|MediaMuxer|CCodec.*rror" | tail -60 | sed 's/^/   log: /' 
 qa --es chamber VIDEO
 sleep 3
 if has_text "Pause"; then echo "   ok: the smaller video plays"; else echo "!! the smaller video doesn't play"; CHAMBER_FAIL=1; fi
