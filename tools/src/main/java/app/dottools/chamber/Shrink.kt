@@ -36,6 +36,12 @@ import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
 import app.dottools.core.Seal
+import androidx.media3.muxer.Mp4Muxer
+import androidx.media3.muxer.Muxer
+import androidx.media3.muxer.MuxerException
+import com.google.common.collect.ImmutableList
+import java.io.FileDescriptor
+import java.io.FileOutputStream
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -156,7 +162,7 @@ object Shrink {
         val out = try { ParcelFileDescriptor.dup(made) } finally { Os.close(made) }
         try {
             try {
-                withContext(Dispatchers.Main) { encode(context, item, plan, "/proc/self/fd/${out.fd}", onProgress) }
+                withContext(Dispatchers.Main) { encode(context, item, plan, out.fileDescriptor, onProgress) }
             } catch (e: Exception) {
                 note("encode failed", e)
                 throw e
@@ -175,7 +181,7 @@ object Shrink {
     }
 
     /** Runs the encode on the main thread's looper, which Media3 needs, reporting progress as it goes. */
-    private suspend fun encode(context: Context, item: Chamber.Item, plan: Plan, path: String, onProgress: (Float) -> Unit): ExportResult {
+    private suspend fun encode(context: Context, item: Chamber.Item, plan: Plan, into: FileDescriptor, onProgress: (Float) -> Unit): ExportResult {
         val sealed = ProgressiveMediaSource.Factory { SealDataSource(item) }
         val loader = DefaultAssetLoaderFactory(
             context,
@@ -192,6 +198,7 @@ object Shrink {
             .setVideoMimeType(MimeTypes.VIDEO_H265)
             .setEncoderFactory(encoders)
             .setAssetLoaderFactory(loader)
+            .setMuxerFactory(MemoryMuxer(into))
             .addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                     done.complete(exportResult)
@@ -206,7 +213,8 @@ object Shrink {
         val edited = EditedMediaItem.Builder(MediaItem.fromUri(Uri.parse("sealed://video")))
             .setEffects(effects)
             .build()
-        transformer.start(edited, path)
+        // The path is only a name here: the muxer writes into the memory file it was handed.
+        transformer.start(edited, "/memory/shrink.mp4")
         val holder = ProgressHolder()
         try {
             while (!done.isCompleted) {
@@ -261,5 +269,24 @@ private class SealDataSource(private val item: Chamber.Item) : BaseDataSource(fa
             uri = null
             transferEnded()
         }
+    }
+}
+
+/**
+ * Writes the new video into an already-open memory file. Android won't let it be opened again
+ * by name, so the muxer is handed the file itself.
+ */
+private class MemoryMuxer(private val into: FileDescriptor) : Muxer.Factory {
+    override fun create(path: String): Muxer = try {
+        // Its own handle on the same memory, which the muxer closes when it's done.
+        Mp4Muxer.Builder(FileOutputStream(Os.dup(into))).build()
+    } catch (e: Exception) {
+        throw MuxerException("Couldn't start writing", e)
+    }
+
+    override fun getSupportedSampleMimeTypes(trackType: Int): ImmutableList<String> = when (trackType) {
+        C.TRACK_TYPE_VIDEO -> Mp4Muxer.SUPPORTED_VIDEO_SAMPLE_MIME_TYPES
+        C.TRACK_TYPE_AUDIO -> Mp4Muxer.SUPPORTED_AUDIO_SAMPLE_MIME_TYPES
+        else -> ImmutableList.of()
     }
 }

@@ -77,6 +77,7 @@ dependencies {
     // Making sealed videos smaller: decode, resize and encode again, all on the phone.
     implementation("androidx.media3:media3-transformer:1.8.0")
     implementation("androidx.media3:media3-effect:1.8.0")
+    implementation("androidx.media3:media3-muxer:1.8.0")
     implementation("androidx.media3:media3-exoplayer:1.8.0")
     implementation("androidx.media3:media3-datasource:1.8.0")
     implementation("androidx.media3:media3-common:1.8.0")
