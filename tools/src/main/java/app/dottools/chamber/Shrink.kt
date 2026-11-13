@@ -173,7 +173,9 @@ object Shrink {
                 note("encoded $length bytes from ${item.size}")
                 // Only worth keeping if it really came out smaller.
                 if (length <= 0 || length >= item.size) return@withContext null
-                ParcelFileDescriptor.AutoCloseInputStream(ParcelFileDescriptor.dup(out.fileDescriptor)).use { Chamber.replace(item, it) }
+                ParcelFileDescriptor.AutoCloseInputStream(ParcelFileDescriptor.dup(out.fileDescriptor))
+                    .use { Chamber.replace(item, it) }
+                    .also { note("sealed in place: ${it?.size}") }
             }
         } finally {
             try { out.close() } catch (_: Exception) { }

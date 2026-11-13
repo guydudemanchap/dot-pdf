@@ -299,13 +299,13 @@ for i in $(seq 1 60); do
   ui_dump >/dev/null 2>&1 || continue
   if grep -q 'text="SAVED ' "$OUT/ui.xml"; then shrunk=yes; break; fi
   if grep -q "text=\"COULDN'T SHRINK" "$OUT/ui.xml"; then break; fi
-  if grep -q 'text="[0-9]*%"' "$OUT/ui.xml" && [ $i = 3 ]; then shot chamber-04u-shrinking; fi
+  [ $i -le 4 ] && shot chamber-04u-shrinking-$i
 done
 shot chamber-04v2-shrunk
 after=$(ui_dump && grep -o 'text="[0-9.]* [KMG]B · [^"]*"' "$OUT/ui.xml" | head -1)
 echo "   after: $after"
 if [ "$shrunk" = yes ]; then echo "   ok: the video was made smaller and sealed in its place"; else echo "!! the video wasn't made smaller"; CHAMBER_FAIL=1; fi
-adb logcat -d 2>/dev/null | grep -E "DotShrink|TransformerInternal|ExportException|Caused by|MediaMuxer|CCodec.*rror" | tail -60 | sed 's/^/   log: /' 
+adb logcat -d 2>/dev/null | grep -E "DotShrink|AndroidRuntime|ANR in|app.dottools.*died|Process app.dottools" | tail -60 | sed 's/^/   log: /' 
 qa --es chamber VIDEO
 sleep 3
 if has_text "Pause"; then echo "   ok: the smaller video plays"; else echo "!! the smaller video doesn't play"; CHAMBER_FAIL=1; fi

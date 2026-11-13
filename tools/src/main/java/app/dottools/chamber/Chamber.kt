@@ -270,6 +270,7 @@ object Chamber {
 
     /** Closes the chamber. Never waits for anything, so it is safe from any thread. */
     fun lock() {
+        if (qa && session.value != null) android.util.Log.w("DotShrink", "locking", Throwable())
         session.value = null
         items.value = emptyList()
         busy.value = null

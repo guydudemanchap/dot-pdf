@@ -111,7 +111,8 @@ internal fun ShrinkPage(ids: List<String>, onDone: () -> Unit) {
                         Shrink.run(context, v, chosen) { progress = it }
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
+                        if (Chamber.qa) android.util.Log.w("DotShrink", "shrink failed", e)
                         null
                     }
                     if (made != null) {
