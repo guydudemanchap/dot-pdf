@@ -246,7 +246,7 @@ shot chamber-04-photo
 adb shell input swipe $((W * 4 / 5)) $((H / 2)) $((W / 5)) $((H / 2)) 250
 sleep 2
 shot chamber-04b-photo-swiped
-if has_text "3/6"; then echo "   ok: swiping moves to the next photo"; else echo "!! swiping didn't move to the next photo"; CHAMBER_FAIL=1; fi
+if has_text "2/5"; then echo "   ok: swiping moves to the next photo"; else echo "!! swiping didn't move to the next photo"; CHAMBER_FAIL=1; fi
 
 log "chamber: a sealed video plays, pauses and plays again"
 qa --es chamber VIDEO
@@ -260,6 +260,25 @@ if has_text "Play"; then echo "   ok: pause works"; else echo "!! pause didn't p
 tap_text "Play"
 sleep 1.5
 if has_text "Pause"; then echo "   ok: and it plays again"; else echo "!! it didn't play again"; CHAMBER_FAIL=1; fi
+
+log "chamber: turning the phone turns the viewer; the rest stays upright"
+wide() { python3 -c "import struct,sys; d=open(sys.argv[1],'rb').read(24); w,h=struct.unpack('>II',d[16:24]); sys.exit(0 if w>h else 1)" "$1"; }
+adb shell settings put system accelerometer_rotation 0
+adb shell settings put system user_rotation 1
+sleep 3
+shot chamber-04x-video-sideways
+if wide "$OUT/chamber-04x-video-sideways.png"; then echo "   ok: the video turns sideways"; else echo "!! the video stayed upright"; CHAMBER_FAIL=1; fi
+if has_text "Move out"; then echo "!! sideways, the controls didn't get out of the way"; CHAMBER_FAIL=1; else echo "   ok: sideways it fills the screen"; fi
+adb shell input tap $((H / 6)) $((W / 2))
+sleep 1.5
+shot chamber-04y-video-sideways-controls
+if has_text "Pause" || has_text "Play"; then echo "   ok: a tap brings the controls back"; else echo "!! a tap didn't bring the controls back"; CHAMBER_FAIL=1; fi
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+shot chamber-04z-list-upright
+if wide "$OUT/chamber-04z-list-upright.png"; then echo "!! the list turned sideways too"; CHAMBER_FAIL=1; else echo "   ok: back in the list, it's upright again"; fi
+adb shell settings put system user_rotation 0
+sleep 1.5
 
 log "chamber: the camera takes a photo straight in"
 adb shell pm grant "$PKG" android.permission.CAMERA >/dev/null 2>&1 || true

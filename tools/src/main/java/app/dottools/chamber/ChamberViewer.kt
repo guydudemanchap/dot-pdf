@@ -1,5 +1,8 @@
 package app.dottools.chamber
 
+import android.app.Activity
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.graphics.SurfaceTexture
@@ -23,6 +26,16 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -137,10 +150,38 @@ internal fun Viewer(list: List<Chamber.Item>, startId: String, onBack: () -> Uni
     }
     val media = item.isMedia()
 
-    Column(Modifier.fillMaxSize().background(if (media) Color.Black else p.bg)) {
+    // The viewer turns with the phone, so photos and videos can go sideways. The rest of the
+    // app stays upright: the compass and level are made for it.
+    val activity = LocalContext.current as? Activity
+    DisposableEffect(activity) {
+        if (activity == null) return@DisposableEffect onDispose { }
+        val before = activity.requestedOrientation
+        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER
+        onDispose { activity.requestedOrientation = before }
+    }
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    // Sideways on a photo or video goes full screen; a tap brings the controls back.
+    LaunchedEffect(landscape) { chrome = !(landscape && media) }
+    val full = landscape && media && !chrome
+    DisposableEffect(activity, full) {
+        val bars = activity?.window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+        if (full) {
+            bars?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            bars?.hide(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose { if (full) bars?.show(WindowInsetsCompat.Type.systemBars()) }
+    }
+    val sideBars = WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal)
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(if (media) Color.Black else p.bg)
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
+    ) {
         AnimatedVisibility(chrome || !media, enter = fadeIn(), exit = fadeOut()) {
             Row(
-                Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
+                Modifier.fillMaxWidth().statusBarsPadding().windowInsetsPadding(sideBars).padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconTap(Icons.Back, "Back", onClick = onBack)
@@ -408,7 +449,8 @@ private fun PlayerPane(item: Chamber.Item, video: Boolean, controls: Boolean = t
                                 }
                             }
                         },
-                        modifier = Modifier.fillMaxWidth().aspectRatio(shape, matchHeightConstraintsFirst = shape < 0.7f),
+                        // Fits whichever way the phone is held, without stretching.
+                        modifier = Modifier.aspectRatio(shape, matchHeightConstraintsFirst = shape < 0.7f),
                     )
                 }
                 if (!playing && video) {
@@ -432,7 +474,8 @@ private fun PlayerPane(item: Chamber.Item, video: Boolean, controls: Boolean = t
             Spacer(Modifier.height(12.dp))
         }
         if (!failed && (controls || !video)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            val sideBars = WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal)
+            Row(Modifier.fillMaxWidth().windowInsetsPadding(sideBars).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (video) {
                     IconTap(if (playing) Icons.Hold else Icons.Play, if (playing) "Pause" else "Play") { toggle() }
                     Spacer(Modifier.width(14.dp))
@@ -449,7 +492,7 @@ private fun PlayerPane(item: Chamber.Item, video: Boolean, controls: Boolean = t
                         try { player.seekTo(position) } catch (_: Exception) { }
                     }
                 },
-                modifier = Modifier.padding(horizontal = 16.dp),
+                modifier = Modifier.windowInsetsPadding(sideBars).padding(horizontal = 16.dp),
                 steps = 40,
                 description = "Position in the recording",
             )
