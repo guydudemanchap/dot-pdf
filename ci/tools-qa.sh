@@ -280,6 +280,37 @@ if wide "$OUT/chamber-04z-list-upright.png"; then echo "!! the list turned sidew
 adb shell settings put system user_rotation 0
 sleep 1.5
 
+log "chamber: a sealed video shrinks in place"
+qa --es chamber VIDEO
+sleep 2.5
+before=$(ui_dump && grep -o 'text="[0-9.]* [KMG]B · [^"]*"' "$OUT/ui.xml" | head -1)
+echo "   before: $before"
+tap_text "SHRINK"
+sleep 3
+shot chamber-04s-shrink
+if has_text "HOLD TO SHRINK"; then echo "   ok: Shrink opens, with sizes before and after"; else echo "!! Shrink didn't open"; CHAMBER_FAIL=1; fi
+tap_text "SMALLEST"
+sleep 1.5
+shot chamber-04t-shrink-smallest
+if c=$(center_of "HOLD TO SHRINK"); then adb shell input swipe $c $c 1700; fi
+shrunk=""
+for i in $(seq 1 60); do
+  sleep 2
+  ui_dump >/dev/null 2>&1 || continue
+  if grep -q 'text="SAVED ' "$OUT/ui.xml"; then shrunk=yes; break; fi
+  if grep -q "text=\"COULDN'T SHRINK" "$OUT/ui.xml"; then break; fi
+  if grep -q 'text="[0-9]*%"' "$OUT/ui.xml" && [ $i = 3 ]; then shot chamber-04u-shrinking; fi
+done
+shot chamber-04v2-shrunk
+after=$(ui_dump && grep -o 'text="[0-9.]* [KMG]B · [^"]*"' "$OUT/ui.xml" | head -1)
+echo "   after: $after"
+if [ "$shrunk" = yes ]; then echo "   ok: the video was made smaller and sealed in its place"; else echo "!! the video wasn't made smaller"; CHAMBER_FAIL=1; fi
+qa --es chamber VIDEO
+sleep 3
+if has_text "Pause"; then echo "   ok: the smaller video plays"; else echo "!! the smaller video doesn't play"; CHAMBER_FAIL=1; fi
+qa --es chamber list
+sleep 1.5
+
 log "chamber: the camera takes a photo straight in"
 adb shell pm grant "$PKG" android.permission.CAMERA >/dev/null 2>&1 || true
 adb shell pm grant "$PKG" android.permission.RECORD_AUDIO >/dev/null 2>&1 || true

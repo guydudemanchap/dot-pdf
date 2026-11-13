@@ -422,7 +422,17 @@ object Chamber {
      * Writes one item: the data sealed under a fresh key, then (for pictures and videos) a small
      * sealed preview made by reading the sealed copy back, which also proves the copy is good.
      */
-    private fun seal(s: Session, name: String, mime: String, added: Long, data: InputStream, forceKind: Kind?): Item? {
+    /**
+     * Seals [data] as the new form of [old] (a video made smaller), in the same place in the list and
+     * under the same id, then removes the old one. Null if it couldn't be sealed or the chamber locked.
+     */
+    fun replace(old: Item, data: InputStream): Item? {
+        val s = session.value ?: return null
+        val name = old.name.substringBeforeLast('.', old.name) + ".mp4"
+        return seal(s, name, "video/mp4", old.added, data, old.kind, replacing = old)
+    }
+
+    private fun seal(s: Session, name: String, mime: String, added: Long, data: InputStream, forceKind: Kind?, replacing: Item? = null): Item? {
         val key = Seal.newKey()
         val blob = newName()
         val file = File(dir, blob)
@@ -493,11 +503,21 @@ object Chamber {
                 thumbName = newName()
                 Seal.write(File(dir, thumbName!!), key, out.toByteArray())
             }
-            val item = Item(newName(), kind, name, mime, size, added, blob, key, thumbName, w, h, dur, rot)
+            val item = Item(replacing?.id ?: newName(), kind, name, mime, size, added, blob, key, thumbName, w, h, dur, rot)
             synchronized(gate) {
                 if (session.value !== s) throw IllegalStateException("Locked while moving in")
-                items.value = listOf(item) + items.value
+                val now = items.value
+                items.value = if (replacing != null && now.any { it.id == replacing.id }) {
+                    now.map { if (it.id == replacing.id) item else it }
+                } else {
+                    listOf(item) + now
+                }
                 saveIndex()
+                if (replacing != null) {
+                    File(dir, replacing.blob).delete()
+                    replacing.thumb?.let { File(dir, it).delete() }
+                    thumbs.remove(replacing.id)
+                }
             }
             small?.let { thumbs.put(item.id, it) }
             return item

@@ -121,6 +121,7 @@ private sealed interface Page {
     data object Voice : Page
     data class View(val id: String, val ids: kotlin.collections.List<String>) : Page
     data class Note(val id: String?) : Page
+    data class Shrinking(val ids: kotlin.collections.List<String>, val back: Page) : Page
 }
 
 fun sizeText(bytes: Long): String = when {
@@ -244,17 +245,25 @@ fun ChamberHost() {
                     onNote = { page = Page.Note(null) },
                     onCamera = { page = Page.Camera },
                     onVoice = { page = Page.Voice },
+                    onShrink = { ids -> page = Page.Shrinking(ids, Page.List) },
                 )
                 Page.Settings -> ChamberSettings(onBack = { page = Page.List })
                 Page.Camera -> CameraPage(onBack = { page = Page.List })
                 Page.Voice -> VoicePage(onBack = { page = Page.List })
                 is Page.Note -> NoteEditor(pg.id, onBack = { page = Page.List })
+                is Page.Shrinking -> ShrinkPage(pg.ids, onDone = { page = pg.back })
                 is Page.View -> {
                     val list = pg.ids.mapNotNull { id -> items.firstOrNull { it.id == id } }
                     if (list.isEmpty()) {
                         LaunchedEffect(pg) { page = Page.List }
                     } else {
-                        key(pg.id) { Viewer(list, pg.id, onBack = { page = Page.List }) }
+                        key(pg.id) {
+                            Viewer(
+                                list, pg.id,
+                                onBack = { page = Page.List },
+                                onShrink = { item -> page = Page.Shrinking(listOf(item.id), Page.View(item.id, pg.ids)) },
+                            )
+                        }
                     }
                 }
             }
@@ -348,6 +357,7 @@ private fun ChamberList(
     onNote: () -> Unit,
     onCamera: () -> Unit,
     onVoice: () -> Unit,
+    onShrink: (List<String>) -> Unit,
 ) {
     val p = LocalPalette.current
     val scope = rememberCoroutineScope()
@@ -548,12 +558,22 @@ private fun ChamberList(
         }
         Hairline()
         if (selecting) {
+            // Videos among the chosen can be made smaller.
+            val videos = items.filter { it.id in selected && it.kind == Chamber.Kind.VIDEO }
+            val canShrink = videos.isNotEmpty() && Shrink.available
             Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DotButton("Move out", Modifier.weight(1f), icon = Icons.OpenOut) {
+                DotButton("Move out", Modifier.weight(1f), icon = if (canShrink) null else Icons.OpenOut) {
                     Chamber.away = true
                     folder.launch(null)
                 }
-                HoldButton("Hold to delete", Modifier.weight(1f)) {
+                if (canShrink) {
+                    DotButton("Shrink", Modifier.weight(0.9f)) {
+                        val ids = videos.map { it.id }
+                        selected = emptySet()
+                        onShrink(ids)
+                    }
+                }
+                HoldButton("Hold to delete", Modifier.weight(if (canShrink) 1.5f else 1f)) {
                     val chosen = items.filter { it.id in selected }
                     selected = emptySet()
                     scope.launch {

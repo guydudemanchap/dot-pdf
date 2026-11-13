@@ -73,15 +73,22 @@ class QaReceiver : BroadcastReceiver() {
             r.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
             r.setVideoSize(640, 360)
             r.setVideoFrameRate(30)
-            r.setVideoEncodingBitRate(1_500_000)
+            r.setVideoEncodingBitRate(2_500_000)
             r.setOutputFile(f.path)
             r.prepare()
             r.start()
             val surface = r.surface
             val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            // A little moving grain, like a real camera's, so the clip is as heavy as a real one
+            // and making it smaller has something to save.
+            val rnd = java.util.Random(7)
+            val grain = List(4) {
+                val px = IntArray(640 * 360) { val v = 8 + rnd.nextInt(28); Color.rgb(v, v, v) }
+                android.graphics.Bitmap.createBitmap(px, 640, 360, android.graphics.Bitmap.Config.ARGB_8888)
+            }
             for (frame in 0 until 240) {
                 val c = surface.lockCanvas(null)
-                c.drawColor(Color.rgb(12, 11, 10))
+                c.drawBitmap(grain[frame % 4], 0f, 0f, null)
                 for (i in 0 until 12) {
                     paint.color = if (i == frame % 12) Color.rgb(217, 101, 43) else Color.rgb(90, 86, 80)
                     c.drawCircle(80f + i * 44f, 180f, 14f, paint)

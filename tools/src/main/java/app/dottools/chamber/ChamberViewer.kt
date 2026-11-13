@@ -132,7 +132,7 @@ private fun isText(item: Chamber.Item): Boolean =
  * everything but the picture. Nothing is handed to another app unless it is moved out.
  */
 @Composable
-internal fun Viewer(list: List<Chamber.Item>, startId: String, onBack: () -> Unit) {
+internal fun Viewer(list: List<Chamber.Item>, startId: String, onBack: () -> Unit, onShrink: (Chamber.Item) -> Unit = {}) {
     val p = LocalPalette.current
     val scope = rememberCoroutineScope()
     val (said, say) = rememberSaid()
@@ -227,11 +227,14 @@ internal fun Viewer(list: List<Chamber.Item>, startId: String, onBack: () -> Uni
                 Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                DotButton("Move out", Modifier.weight(1f), icon = Icons.OpenOut) {
+                // A video can also be made smaller, next to moving it out and deleting it.
+                val canShrink = item.kind == Chamber.Kind.VIDEO && Shrink.available
+                DotButton("Move out", Modifier.weight(1f), icon = if (canShrink) null else Icons.OpenOut) {
                     Chamber.away = true
                     exporter.launch(item.name)
                 }
-                HoldButton("Hold to delete", Modifier.weight(1f)) {
+                if (canShrink) DotButton("Shrink", Modifier.weight(0.9f)) { onShrink(item) }
+                HoldButton("Hold to delete", Modifier.weight(if (canShrink) 1.5f else 1f)) {
                     val gone = item
                     scope.launch {
                         withContext(Dispatchers.IO) { Chamber.delete(gone) }
