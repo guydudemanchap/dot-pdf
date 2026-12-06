@@ -25,6 +25,9 @@ enum class ToolId(val title: String) {
     SOUND("Sound"),
     LIGHT("Light"),
     COUNTER("Counter"),
+    WHISTLE("Whistle"),
+    FIELD("Field"),
+    SEISMO("Seismo"),
     ;
 
     companion object {

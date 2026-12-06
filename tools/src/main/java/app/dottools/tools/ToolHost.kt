@@ -51,6 +51,9 @@ fun ToolContent(id: ToolId, env: ToolEnv, modifier: Modifier = Modifier) {
             ToolId.METRONOME -> MetronomeTool(env)
             ToolId.TUNER -> TunerTool(env)
             ToolId.CONVERTER -> ConverterTool(env)
+            ToolId.WHISTLE -> WhistleTool(env)
+            ToolId.FIELD -> FieldTool(env)
+            ToolId.SEISMO -> SeismoTool(env)
         }
     }
 }

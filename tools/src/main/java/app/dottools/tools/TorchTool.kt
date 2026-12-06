@@ -88,7 +88,10 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.graphics.Color
 import app.dottools.data.Rings
+import app.dottools.engine.SignalAudio
 import app.dottools.sensors.Torch
 import app.dottools.ui.Body
 import app.dottools.ui.DotButton
@@ -98,6 +101,7 @@ import app.dottools.ui.Icons
 import app.dottools.ui.Label
 import app.dottools.ui.LocalPalette
 import app.dottools.ui.LocalStyle
+import app.dottools.ui.Num
 import app.dottools.ui.Touch
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -199,7 +203,7 @@ fun TorchTool(env: ToolEnv) {
 
 private const val MORSE = "Morse message"
 
-/** The full torch: power, brightness, a slide-to-start SOS, other emergency signals, and Morse. */
+/** The full torch: power, brightness, screen light, slide-to-start SOS, emergency buzzer, and Morse. */
 @Composable
 private fun TorchFull() {
     val p = LocalPalette.current
@@ -208,60 +212,98 @@ private fun TorchFull() {
     val level by Torch.level.collectAsState()
     val signal by Torch.signal.collectAsState()
     val pos by Torch.position.collectAsState()
+    val activeAudio by SignalAudio.activeMode.collectAsState()
+    val buzzerPhase by SignalAudio.buzzerStrobePhase.collectAsState()
+    val buzzerActive = activeAudio == SignalAudio.Mode.BUZZER
+    var screenLight by remember { mutableStateOf<ScreenLightColor?>(null) }
     val lit = on || signal != null
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Spacer(Modifier.height(4.dp))
-        if (!Torch.available) {
-            Body("This phone isn't letting apps use the flash right now. Close the camera if it's open.", Modifier.fillMaxWidth(), color = p.accent, size = 14.sp)
-        }
-        PowerButton(lit, Modifier.widthIn(max = 210.dp).fillMaxWidth()) {
-            Haptics.play(view, if (lit) Touch.CLICK else Touch.CONFIRM)
-            if (signal != null) Torch.stopSignal() else Torch.toggle()
-        }
-        Label(
-            when {
-                signal != null -> "${signal!!.uppercase()} · TAP TO STOP"
-                on -> "ON"
-                else -> "OFF"
-            },
-            color = if (lit) p.accent else p.muted, size = 13.sp,
-        )
-        if (Torch.maxLevel > 1) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Label("BRIGHTNESS · $level OF ${Torch.maxLevel}")
-                val steps = (Torch.maxLevel - 1).coerceAtLeast(1)
-                DotSlider((level - 1f) / steps, { f -> Torch.setLevel(1 + (f * steps).roundToInt()) }, steps = steps, description = "Torch brightness")
+    Box(Modifier.fillMaxSize()) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Spacer(Modifier.height(4.dp))
+            if (!Torch.available) {
+                Body("This phone isn't letting apps use the flash right now. Close the camera if it's open.", Modifier.fillMaxWidth(), color = p.accent, size = 14.sp)
             }
-        }
-
-        Label("EMERGENCY", Modifier.fillMaxWidth().padding(top = 8.dp))
-        SlideForSos(active = signal == Signal.SOS.title, onActivate = { Torch.startSos() }, onStop = { Torch.stopSignal() })
-        val others = listOf(Signal.ALPINE, Signal.BEACON, Signal.STROBE, Signal.HELP, Signal.OK)
-        others.chunked(3).forEach { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { sig ->
-                    val active = signal == sig.title
-                    PressKey(Modifier.weight(1f), if (active) "Stop ${sig.title}" else "Flash ${sig.title}", height = 48.dp, filled = active, onClick = {
-                        if (Torch.signal.value == sig.title) Torch.stopSignal() else Torch.play(sig.title, sig.steps(), repeat = true)
-                    }) { Label(sig.title, color = if (active) p.onAccent else p.fg, size = 10.sp) }
+            PowerButton(lit, Modifier.widthIn(max = 210.dp).fillMaxWidth()) {
+                Haptics.play(view, if (lit) Touch.CLICK else Touch.CONFIRM)
+                if (signal != null) Torch.stopSignal() else Torch.toggle()
+            }
+            Label(
+                when {
+                    signal != null -> "${signal!!.uppercase()} · TAP TO STOP"
+                    on -> "ON"
+                    else -> "OFF"
+                },
+                color = if (lit) p.accent else p.muted, size = 13.sp,
+            )
+            if (Torch.maxLevel > 1) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Label("BRIGHTNESS · $level OF ${Torch.maxLevel}")
+                    val steps = (Torch.maxLevel - 1).coerceAtLeast(1)
+                    DotSlider((level - 1f) / steps, { f -> Torch.setLevel(1 + (f * steps).roundToInt()) }, steps = steps, description = "Torch brightness")
                 }
-                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                DotButton("Screen White", Modifier.weight(1f)) { screenLight = ScreenLightColor.WHITE }
+                DotButton("Screen Red", Modifier.weight(1f)) { screenLight = ScreenLightColor.RED }
+            }
+
+            Label("EMERGENCY", Modifier.fillMaxWidth().padding(top = 8.dp))
+            SlideForSos(active = signal == Signal.SOS.title, onActivate = { Torch.startSos() }, onStop = { Torch.stopSignal() })
+            val others = listOf(Signal.ALPINE, Signal.BEACON, Signal.STROBE, Signal.HELP, Signal.OK)
+            others.chunked(3).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { sig ->
+                        val active = signal == sig.title
+                        PressKey(Modifier.weight(1f), if (active) "Stop ${sig.title}" else "Flash ${sig.title}", height = 48.dp, filled = active, onClick = {
+                            if (Torch.signal.value == sig.title) Torch.stopSignal() else Torch.play(sig.title, sig.steps(), repeat = true)
+                        }) { Label(sig.title, color = if (active) p.onAccent else p.fg, size = 10.sp) }
+                    }
+                    repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+            val current = Signal.entries.firstOrNull { it.title == signal }
+            Body(
+                current?.note ?: "Every signal repeats until you stop it, with the screen off too. Stop it here or from the notification.",
+                Modifier.fillMaxWidth(), color = p.muted, size = 13.sp,
+            )
+
+            Label("EMERGENCY BUZZER", Modifier.fillMaxWidth().padding(top = 8.dp))
+            SlideForBuzzer(
+                active = buzzerActive,
+                onActivate = {
+                    Torch.stopSignal()
+                    SignalAudio.startBuzzer()
+                },
+                onStop = { SignalAudio.stop() },
+            )
+            Body(
+                "200 ms piercing alarm tone with rear flash and Glyph Bar strobe. Tap anywhere to stop.",
+                Modifier.fillMaxWidth(), color = p.muted, size = 13.sp,
+            )
+
+            Label("MORSE", Modifier.fillMaxWidth().padding(top = 8.dp))
+            MorseCard(sending = signal == MORSE, pos = pos)
+            Spacer(Modifier.height(24.dp))
+        }
+
+        screenLight?.let { initial ->
+            BackHandler { screenLight = null }
+            ScreenLightOverlay(initialColor = initial, onClose = { screenLight = null })
+        }
+
+        if (buzzerActive) {
+            BackHandler { SignalAudio.stop() }
+            BuzzerActiveOverlay(strobeOn = buzzerPhase) {
+                Haptics.play(view, Touch.DETENT)
+                SignalAudio.stop()
             }
         }
-        val current = Signal.entries.firstOrNull { it.title == signal }
-        Body(
-            current?.note ?: "Every signal repeats until you stop it, with the screen off too. Stop it here or from the notification.",
-            Modifier.fillMaxWidth(), color = p.muted, size = 13.sp,
-        )
-
-        Label("MORSE", Modifier.fillMaxWidth().padding(top = 8.dp))
-        MorseCard(sending = signal == MORSE, pos = pos)
-        Spacer(Modifier.height(24.dp))
     }
 }
 
@@ -302,6 +344,43 @@ private fun PowerButton(lit: Boolean, modifier: Modifier, onClick: () -> Unit) {
  */
 @Composable
 private fun SlideForSos(active: Boolean, onActivate: () -> Unit, onStop: () -> Unit) {
+    SlideTrigger(
+        active = active,
+        knobLabel = "SOS",
+        idleLabel = "SLIDE FOR SOS",
+        activeLabel = "SENDING SOS · TAP TO STOP",
+        idleDescription = "Slide right to start SOS",
+        activeDescription = "SOS is flashing. Tap to stop.",
+        onActivate = onActivate,
+        onStop = onStop,
+    )
+}
+
+@Composable
+private fun SlideForBuzzer(active: Boolean, onActivate: () -> Unit, onStop: () -> Unit) {
+    SlideTrigger(
+        active = active,
+        knobLabel = "BUZZ",
+        idleLabel = "SLIDE FOR BUZZER",
+        activeLabel = "BUZZER ACTIVE · TAP TO STOP",
+        idleDescription = "Slide right to arm emergency buzzer",
+        activeDescription = "Emergency buzzer is sounding. Tap to stop.",
+        onActivate = onActivate,
+        onStop = onStop,
+    )
+}
+
+@Composable
+private fun SlideTrigger(
+    active: Boolean,
+    knobLabel: String,
+    idleLabel: String,
+    activeLabel: String,
+    idleDescription: String,
+    activeDescription: String,
+    onActivate: () -> Unit,
+    onStop: () -> Unit,
+) {
     val p = LocalPalette.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
@@ -316,7 +395,7 @@ private fun SlideForSos(active: Boolean, onActivate: () -> Unit, onStop: () -> U
             .clip(shape)
             .background(p.surface)
             .border(1.dp, if (active) p.accent else p.line, shape)
-            .semantics { contentDescription = if (active) "SOS is flashing. Tap to stop." else "Slide right to start SOS" }
+            .semantics { contentDescription = if (active) activeDescription else idleDescription }
             .pointerInput(active) {
                 if (active) {
                     detectTapGestures {
@@ -378,7 +457,7 @@ private fun SlideForSos(active: Boolean, onActivate: () -> Unit, onStop: () -> U
             }
         }
         Label(
-            if (active) "SENDING SOS · TAP TO STOP" else "SLIDE FOR SOS",
+            if (active) activeLabel else idleLabel,
             Modifier.align(Alignment.Center).padding(start = 40.dp),
             color = if (active) p.accent else p.muted,
         )
@@ -392,7 +471,33 @@ private fun SlideForSos(active: Boolean, onActivate: () -> Unit, onStop: () -> U
                 .border(1.dp, if (active) p.accent else p.line, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Text("SOS", style = numStyle(14.sp, if (active || knob.value > 0.92f) p.onAccent else p.fg))
+            Text(
+                knobLabel,
+                style = numStyle(if (knobLabel.length > 3) 12.sp else 14.sp, if (active || knob.value > 0.92f) p.onAccent else p.fg),
+            )
+        }
+    }
+}
+
+@Composable
+private fun BuzzerActiveOverlay(strobeOn: Boolean, onStop: () -> Unit) {
+    val p = LocalPalette.current
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(if (strobeOn) p.accent else Color.Black)
+            .semantics { contentDescription = "Emergency buzzer active. Tap anywhere to stop." }
+            .pointerInput(Unit) { detectTapGestures { onStop() } },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(24.dp),
+        ) {
+            Num("BUZZER", 40.sp, color = if (strobeOn) p.onAccent else p.accent)
+            Label("200 MS ALARM · FLASH + GLYPH", color = if (strobeOn) p.onAccent else p.fg, size = 12.sp)
+            Label("TAP ANYWHERE TO STOP", color = if (strobeOn) p.onAccent else p.muted, size = 13.sp)
         }
     }
 }

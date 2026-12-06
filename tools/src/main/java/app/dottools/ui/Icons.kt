@@ -66,6 +66,9 @@ object Icons {
     val Note = line("note", "M5 4h14v16H5zM8 8h8M8 12h8M8 16h5")
     val Sun = line("sun", "M3 17h18M6.5 17a5.5 5.5 0 0 1 11 0M12 5v3M4.6 9.6l2.1 2.1M19.4 9.6l-2.1 2.1")
     val Trail = line("trail", "M6 20h0.01M7 15.5h0.01M10.5 12.5h0.01M14.5 12h0.01M17 8.5h0.01M17.5 4.5h0.01", width = 2.6f)
+    val Whistle = line("whistle", "M9 9h11v3.5l-5.5 2A5.5 5.5 0 1 1 9 9zM9 14.5a1 1 0 1 0 0.01 0")
+    val Field = line("field", "M6 5v9a6 6 0 0 0 12 0V5h-3.5v9a2.5 2.5 0 0 1-5 0V5zM6 9h3.5M14.5 9h3.5")
+    val Seismo = line("seismo", "M2 12h4l2-5 3 11 3-13 2.5 9 1.5-2h4")
 
     fun of(id: ToolId): ImageVector = when (id) {
         ToolId.COMPASS -> Compass
@@ -83,5 +86,8 @@ object Icons {
         ToolId.METRONOME -> Metronome
         ToolId.TUNER -> Tuner
         ToolId.CONVERTER -> Converter
+        ToolId.WHISTLE -> Whistle
+        ToolId.FIELD -> Field
+        ToolId.SEISMO -> Seismo
     }
 }

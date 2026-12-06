@@ -46,6 +46,7 @@ import app.dottools.core.TimeText
 import app.dottools.data.Accent
 import app.dottools.engine.CountdownTimer
 import app.dottools.engine.Metronome
+import app.dottools.engine.SignalAudio
 import app.dottools.engine.Stopwatch
 import app.dottools.engine.Trail
 import app.dottools.tools.distanceText
@@ -326,5 +327,15 @@ private fun LiveValue(id: ToolId) {
             Label("A4 = $a4 HZ", color = p.fg)
         }
         ToolId.CONVERTER -> Label("LAKH · BIGHA · °F", color = p.fg)
+        ToolId.WHISTLE -> {
+            val mode by SignalAudio.activeMode.collectAsState()
+            if (mode != null && mode != SignalAudio.Mode.BUZZER) {
+                Num("ON", 30.sp, color = p.accent)
+            } else {
+                Label("RESCUE · EJECT", color = p.fg)
+            }
+        }
+        ToolId.FIELD -> Label("EMF · STUD µT", color = p.fg)
+        ToolId.SEISMO -> Label("VIBRATION M/S²", color = p.fg)
     }
 }

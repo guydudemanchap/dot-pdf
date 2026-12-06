@@ -8,11 +8,20 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.view.HapticFeedbackConstants
 import android.view.View
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalView
 import app.dottools.data.Feel
 import app.dottools.data.Settings
 
 /** The kinds of touch the app can give back. */
 enum class Touch { TICK, DETENT, CLICK, CONFIRM, REJECT, PRESS }
+
+@Composable
+fun haptics(): (Touch) -> Unit {
+    val view = LocalView.current
+    return remember(view) { { t -> Haptics.play(view, t) } }
+}
 
 /**
  * Soft uses the system's tuned effects. Full uses the motor's own primitives where the phone

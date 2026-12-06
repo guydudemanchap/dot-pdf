@@ -32,7 +32,9 @@ import app.dottools.chamber.ChamberHost
 import app.dottools.chamber.ChamberSetup
 import app.dottools.data.Settings
 import app.dottools.data.ToolId
+import app.dottools.engine.SignalAudio
 import app.dottools.engine.Trail
+import app.dottools.hardware.GlyphBridge
 import app.dottools.panel.PanelService
 import app.dottools.screens.HomeScreen
 import app.dottools.screens.PanelSettingsScreen
@@ -63,6 +65,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
+        GlyphBridge.init(this)
         if (savedInstanceState == null) open(intent) else restore(savedInstanceState.getString(STATE_ROUTE))
         setContent { DotToolsTheme { App() } }
     }
@@ -115,6 +118,12 @@ class MainActivity : ComponentActivity() {
         // Still open means one of Android's file pickers is in front. That is allowed, but not
         // for long: if the app isn't back in three minutes, it locks anyway.
         if (Chamber.session.value != null) awayGuard.postDelayed(lockIfStillAway, 3 * 60_000L)
+    }
+
+    override fun onDestroy() {
+        SignalAudio.stop()
+        GlyphBridge.release()
+        super.onDestroy()
     }
 
     private fun open(intent: Intent?) {
