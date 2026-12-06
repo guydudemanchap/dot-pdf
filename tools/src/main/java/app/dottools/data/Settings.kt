@@ -39,14 +39,16 @@ enum class ToolId(val title: String) {
 }
 
 enum class Accent(val argb: Long, val label: String) {
+    RED(0xFFD71921, "Red"),
     ORANGE(0xFFD9652B, "Orange"),
-    RED(0xFFE5484D, "Red"),
     MINT(0xFF4FD1A1, "Mint"),
     ICE(0xFF7CC4FF, "Ice"),
     LEMON(0xFFE8D84A, "Lemon"),
     WHITE(0xFFECE8E3, "White"),
 }
 
+enum class ThemeMode { NIGHT, DAY }
+enum class SurfaceStyle { TONAL, FRAMED }
 enum class Numerals { DOTS, PLAIN }
 enum class Rings { DOTS, LINES }
 enum class Ground { BLACK, CHARCOAL }
@@ -54,11 +56,14 @@ enum class Feel { OFF, SOFT, FULL }
 
 /** How every tool looks and feels. One place, applied everywhere, including the edge panel. */
 data class ToolStyle(
-    val accent: Accent = Accent.ORANGE,
+    val accent: Accent = Accent.RED,
+    val mode: ThemeMode = ThemeMode.NIGHT,
+    val surface: SurfaceStyle = SurfaceStyle.TONAL,
     val numerals: Numerals = Numerals.DOTS,
     val rings: Rings = Rings.DOTS,
     val ground: Ground = Ground.BLACK,
     val fullLabels: Boolean = true,
+    val fullScreenTools: Boolean = false,
     val feel: Feel = Feel.FULL,
 )
 
@@ -101,6 +106,7 @@ object Settings {
     val counterStep = MutableStateFlow(1)
     val places = MutableStateFlow<List<Place>>(emptyList())
     val compassTarget = MutableStateFlow(-1)
+    val compassLocked = MutableStateFlow<Float?>(null)
     val trueNorth = MutableStateFlow(false)
     val rulerInches = MutableStateFlow(false)
     /** The Morse box takes taps on a key instead of typing. */
@@ -117,11 +123,14 @@ object Settings {
         val p = context.getSharedPreferences("dottools", Context.MODE_PRIVATE)
         prefs = p
         style.value = ToolStyle(
-            accent = enumOr(p.getString("accent", null), Accent.ORANGE),
+            accent = enumOr(p.getString("accent", null), Accent.RED),
+            mode = enumOr(p.getString("mode", null), ThemeMode.NIGHT),
+            surface = enumOr(p.getString("surface", null), SurfaceStyle.TONAL),
             numerals = enumOr(p.getString("numerals", null), Numerals.DOTS),
             rings = enumOr(p.getString("rings", null), Rings.DOTS),
             ground = enumOr(p.getString("ground", null), Ground.BLACK),
             fullLabels = p.getBoolean("fullLabels", true),
+            fullScreenTools = p.getBoolean("fullScreenTools", false),
             feel = enumOr(p.getString("feel", null), Feel.FULL),
         )
         val d = PanelConfig()
@@ -171,6 +180,7 @@ object Settings {
         counter.value = p.getInt("counter", 0)
         counterStep.value = p.getInt("counterStep", 1)
         compassTarget.value = p.getInt("compassTarget", -1)
+        compassLocked.value = if (p.contains("compassLocked")) p.getFloat("compassLocked", 0f) else null
         trueNorth.value = p.getBoolean("trueNorth", false)
         rulerInches.value = p.getBoolean("rulerInches", false)
         morseTap.value = p.getBoolean("morseTap", false)
@@ -201,10 +211,13 @@ object Settings {
         style.value = s
         edit {
             putString("accent", s.accent.name)
+            putString("mode", s.mode.name)
+            putString("surface", s.surface.name)
             putString("numerals", s.numerals.name)
             putString("rings", s.rings.name)
             putString("ground", s.ground.name)
             putBoolean("fullLabels", s.fullLabels)
+            putBoolean("fullScreenTools", s.fullScreenTools)
             putString("feel", s.feel.name)
         }
     }
@@ -243,6 +256,13 @@ object Settings {
     fun setCompassTarget(i: Int) {
         compassTarget.value = i
         edit { putInt("compassTarget", i) }
+    }
+
+    fun setCompassLocked(deg: Float?) {
+        compassLocked.value = deg
+        edit {
+            if (deg == null) remove("compassLocked") else putFloat("compassLocked", deg)
+        }
     }
 
     fun setTrueNorth(v: Boolean) {

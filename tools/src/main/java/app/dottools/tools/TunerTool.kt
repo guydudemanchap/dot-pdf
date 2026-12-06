@@ -205,13 +205,6 @@ fun TunerTool(env: ToolEnv) {
                 DotButton("", icon = Icons.Plus, touch = Touch.TICK) { Settings.setA4(a4 + 1) }
             }
         }
-        Card {
-            Body(
-                "Play one note and let it ring. When it's within 3 cents, the centre lights up and you feel a click. " +
-                    "Most music uses A4 = 440 Hz.",
-                size = 14.sp,
-            )
-        }
         Spacer(Modifier.height(16.dp))
     }
 }

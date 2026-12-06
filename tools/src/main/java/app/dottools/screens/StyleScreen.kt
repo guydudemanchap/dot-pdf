@@ -40,18 +40,22 @@ import app.dottools.data.Ground
 import app.dottools.data.Numerals
 import app.dottools.data.Rings
 import app.dottools.data.Settings
+import app.dottools.data.SurfaceStyle
+import app.dottools.data.ThemeMode
 import app.dottools.sensors.rememberHeading
 import app.dottools.tools.CompassDial
 import app.dottools.tools.pad3
 import app.dottools.ui.Card
 import app.dottools.ui.DotButton
 import app.dottools.ui.DotSlider
+import app.dottools.ui.DotSwitch
 import app.dottools.ui.Haptics
 import app.dottools.ui.Label
 import app.dottools.ui.LocalPalette
 import app.dottools.ui.Num
 import app.dottools.ui.ScreenHeader
 import app.dottools.ui.Segmented
+import app.dottools.ui.SettingRow
 import app.dottools.ui.Title
 import app.dottools.ui.Touch
 
@@ -84,10 +88,21 @@ fun StyleScreen(onBack: () -> Unit) {
                 DotSlider(sample, { sample = it }, steps = 20, description = "Sample slider")
             }
 
+            Section("MODE") {
+                Segmented(listOf(ThemeMode.NIGHT to "Night", ThemeMode.DAY to "Day"), style.mode, Modifier.fillMaxWidth()) { v ->
+                    Settings.updateStyle { it.copy(mode = v) }
+                }
+            }
+            Section("SURFACE") {
+                Segmented(listOf(SurfaceStyle.TONAL to "Tonal", SurfaceStyle.FRAMED to "Framed"), style.surface, Modifier.fillMaxWidth()) { v ->
+                    Settings.updateStyle { it.copy(surface = v) }
+                }
+            }
             Section("ACCENT") {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Accent.entries.forEach { a ->
                         val on = a == style.accent
+                        val swatchColor = if (style.mode == ThemeMode.DAY && a == Accent.WHITE) Color(0xFF16181B) else Color(a.argb)
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Box(
                                 Modifier
@@ -96,7 +111,7 @@ fun StyleScreen(onBack: () -> Unit) {
                                     .border(2.dp, if (on) p.fg else Color.Transparent, CircleShape)
                                     .padding(5.dp)
                                     .clip(CircleShape)
-                                    .background(Color(a.argb))
+                                    .background(swatchColor)
                                     .semantics { contentDescription = "${a.label} accent" }
                                     .clickable {
                                         Haptics.play(view, Touch.DETENT)
@@ -118,14 +133,23 @@ fun StyleScreen(onBack: () -> Unit) {
                     Settings.updateStyle { it.copy(rings = v) }
                 }
             }
-            Section("GROUND") {
-                Segmented(listOf(Ground.BLACK to "Black", Ground.CHARCOAL to "Charcoal"), style.ground, Modifier.fillMaxWidth()) { v ->
-                    Settings.updateStyle { it.copy(ground = v) }
+            if (style.mode == ThemeMode.NIGHT) {
+                Section("GROUND") {
+                    Segmented(listOf(Ground.BLACK to "Black", Ground.CHARCOAL to "Charcoal"), style.ground, Modifier.fillMaxWidth()) { v ->
+                        Settings.updateStyle { it.copy(ground = v) }
+                    }
                 }
             }
             Section("LABELS ON DIALS") {
                 Segmented(listOf(true to "Full", false to "Minimal"), style.fullLabels, Modifier.fillMaxWidth()) { v ->
                     Settings.updateStyle { it.copy(fullLabels = v) }
+                }
+            }
+            Card {
+                SettingRow("Full-screen tools", "Hide system bars in Scale, Level, Compass, Sun & Trail") {
+                    DotSwitch(style.fullScreenTools, "Full-screen tools") { v ->
+                        Settings.updateStyle { it.copy(fullScreenTools = v) }
+                    }
                 }
             }
             Section("TOUCH") {

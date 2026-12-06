@@ -95,7 +95,7 @@ fun CompassTool(env: ToolEnv) {
         null
     }
 
-    var locked by remember { mutableStateOf<Float?>(null) }
+    val locked by Settings.compassLocked.collectAsState()
 
     // Feel the dial: a tick every 15°, a firmer detent at each cardinal point.
     val bucket = (shown / 15f).toInt()
@@ -116,16 +116,30 @@ fun CompassTool(env: ToolEnv) {
     }
 
     if (env.compact) {
-        Column(Modifier.fillMaxSize().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.fillMaxSize().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             CompassDial(shown, targetBearing, Modifier.weight(1f).fillMaxWidth(), numbers = false, locked = locked)
             Row(verticalAlignment = Alignment.Bottom) {
-                Num("${pad3(shown)}°", 44.sp)
+                Num("${pad3(shown)}°", 40.sp)
                 Spacer(Modifier.width(8.dp))
                 Label(cardinal(shown), Modifier.padding(bottom = 6.dp))
             }
-            if (target != null && targetBearing != null) {
+            val lk = locked
+            if (lk != null) {
+                val d = diff(shown, lk)
+                Label(
+                    if (abs(d) < 1.5f) "LOCKED ${pad3(lk)}° · ON COURSE" else "LOCKED ${pad3(lk)}° · ${abs(d).roundToInt()}° ${if (d > 0) "L" else "R"}",
+                    color = p.accent,
+                )
+            } else if (target != null && targetBearing != null) {
                 Label("${target.name} · ${distanceText(distance)}", color = if (onTarget) p.accent else p.muted)
             }
+            DotButton(
+                if (locked == null) "Lock" else "Unlock",
+                Modifier.fillMaxWidth(),
+                icon = if (locked == null) Icons.Lock else Icons.Unlock,
+                primary = locked != null,
+                touch = Touch.CONFIRM,
+            ) { Settings.setCompassLocked(if (locked == null) shown else null) }
         }
         return
     }
@@ -213,7 +227,7 @@ fun CompassTool(env: ToolEnv) {
                 icon = if (locked == null) Icons.Lock else Icons.Unlock,
                 primary = locked != null,
                 touch = Touch.CONFIRM,
-            ) { locked = if (locked == null) shown else null }
+            ) { Settings.setCompassLocked(if (locked == null) shown else null) }
         }
     }
 }

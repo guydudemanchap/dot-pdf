@@ -1,19 +1,17 @@
 package app.dottools.tools
 
-import android.app.Activity
-import android.content.ContextWrapper
 import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -24,18 +22,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import app.dottools.ui.DotButton
 import app.dottools.ui.Label
 import app.dottools.ui.Touch
+import app.dottools.ui.findActivity
 import app.dottools.ui.haptics
 
 enum class ScreenLightColor { WHITE, RED }
 
 /**
  * Full-screen White (softbox) and Night-Vision Red (dark-adaptation safe) AMOLED light.
- * Drives Nothing Phone (4a)'s 1,549-nit display at max window brightness and restores
- * the user's previous brightness cleanly on exit.
+ * Drives Nothing Phone (4a)'s 1,549-nit display at max window brightness, hides system bars
+ * edge-to-edge so the entire front glass illuminates, and restores brightness & bars on exit.
  */
 @Composable
 fun ScreenLightOverlay(
@@ -43,19 +46,24 @@ fun ScreenLightOverlay(
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val haptic = haptics()
     var colorMode by remember { mutableStateOf(initialColor) }
     var dim by remember { mutableFloatStateOf(1f) }
 
-    DisposableEffect(dim) {
-        val activity = context.findActivity()
-        val window = activity?.window
+    DisposableEffect(view) {
+        val window = context.findActivity()?.window
         val prevBrightness = window?.attributes?.screenBrightness ?: -1f
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
         window?.let {
             it.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             val lp = it.attributes
             lp.screenBrightness = dim.coerceIn(0.05f, 1f)
             it.attributes = lp
+        }
+        controller?.let {
+            it.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            it.hide(WindowInsetsCompat.Type.systemBars())
         }
         onDispose {
             window?.let {
@@ -64,7 +72,15 @@ fun ScreenLightOverlay(
                 lp.screenBrightness = prevBrightness
                 it.attributes = lp
             }
+            controller?.show(WindowInsetsCompat.Type.systemBars())
         }
+    }
+
+    LaunchedEffect(dim) {
+        val window = context.findActivity()?.window ?: return@LaunchedEffect
+        val lp = window.attributes
+        lp.screenBrightness = dim.coerceIn(0.05f, 1f)
+        window.attributes = lp
     }
 
     val fill = when (colorMode) {
@@ -82,9 +98,8 @@ fun ScreenLightOverlay(
                     dim = (dim - dragAmount / size.height).coerceIn(0.1f, 1f)
                 }
             }
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(20.dp),
+            .displayCutoutPadding()
+            .padding(horizontal = 20.dp, vertical = 24.dp),
     ) {
         Row(
             Modifier.align(Alignment.TopStart),
@@ -122,10 +137,4 @@ fun ScreenLightOverlay(
             )
         }
     }
-}
-
-private tailrec fun android.content.Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
 }

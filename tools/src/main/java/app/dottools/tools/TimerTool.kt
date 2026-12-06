@@ -226,7 +226,9 @@ private fun TimerRing(s: CountdownTimer.State, left: Long, unit: DialUnit, modif
         val headSecond: Float?
         when (s.phase) {
             Phase.IDLE -> {
-                lit = if (unit == DialUnit.MIN) ((s.duration / 60_000L) % 60).toInt() else ((s.duration / 1000L) % 60).toInt()
+                val units = if (unit == DialUnit.MIN) s.duration / 60_000L else s.duration / 1000L
+                val rem = (units % 60L).toInt()
+                lit = if (units > 0L && rem == 0) 60 else rem
                 headSecond = null
             }
             Phase.RINGING -> {

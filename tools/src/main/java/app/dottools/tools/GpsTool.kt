@@ -105,7 +105,10 @@ fun GpsTool(env: ToolEnv) {
 
     fun save() {
         val h = here ?: return
-        val name = "Spot ${places.size + 1}"
+        val existing = places.mapTo(mutableSetOf()) { it.name }
+        var n = (places.mapNotNull { it.name.removePrefix("Spot ").toIntOrNull() }.maxOrNull() ?: 0) + 1
+        while ("Spot $n" in existing) n++
+        val name = "Spot $n"
         Settings.addPlace(Place(name, h.latitude, h.longitude, System.currentTimeMillis()))
         say("Saved as $name")
     }

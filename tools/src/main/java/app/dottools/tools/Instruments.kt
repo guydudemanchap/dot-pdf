@@ -151,19 +151,36 @@ fun BubbleLevel(bx: Float, by: Float, level: Boolean, modifier: Modifier = Modif
         ring(c, r, 72, s.rings, p.dim, 3f * u)
         ring(c, r * 0.66f, 48, s.rings, p.dim.copy(alpha = 0.7f), 2.4f * u)
         ring(c, r * 0.33f, 24, s.rings, p.dim.copy(alpha = 0.7f), 2.4f * u)
-        dottedLine(Offset(c.x - r, c.y), Offset(c.x + r, c.y), p.dim.copy(alpha = 0.7f), 1.2f * u, 10f * u)
-        dottedLine(Offset(c.x, c.y - r), Offset(c.x, c.y + r), p.dim.copy(alpha = 0.7f), 1.2f * u, 10f * u)
+        dottedLine(Offset(c.x - r, c.y), Offset(c.x + r, c.y), p.dim.copy(alpha = 0.75f), 1.2f * u, 10f * u)
+        dottedLine(Offset(c.x, c.y - r), Offset(c.x, c.y + r), p.dim.copy(alpha = 0.75f), 1.2f * u, 10f * u)
+        // Cardinal ticks highlighted in crisp accent.
+        for (deg in listOf(0f, 90f, 180f, 270f)) {
+            val outer = polar(c, r + 2f * u, deg)
+            val inner = polar(c, r - 11f * u, deg)
+            drawLine(p.accent, inner, outer, strokeWidth = 2.4f * u, cap = StrokeCap.Round)
+        }
         if (s.fullLabels) {
             val small = TextStyle(fontFamily = MonoFamily, fontSize = (9f * u / density).sp, color = p.muted)
             label(tm, "5°", small, Offset(c.x + r * 0.33f + 10f * u, c.y - 9f * u))
             label(tm, "10°", small, Offset(c.x + r * 0.66f + 12f * u, c.y - 9f * u))
         }
-        drawCircle(if (level) p.accent else p.fg, 24f * u, c, style = Stroke(1.6f * u))
+        // Center target ring with crisp accent lock highlight.
+        if (level) {
+            drawCircle(p.accent.copy(alpha = 0.14f), 28f * u, c)
+        }
+        drawCircle(
+            color = if (level) p.accent else p.accent.copy(alpha = 0.65f),
+            radius = 24f * u,
+            center = c,
+            style = Stroke(if (level) 2.6f * u else 1.8f * u),
+        )
+        drawCircle(if (level) p.accent else p.fg, 2.2f * u, c)
         val ox = (bx / 15f).coerceIn(-1f, 1f) * r * 0.92f
         val oy = (by / 15f).coerceIn(-1f, 1f) * r * 0.92f
         val b = Offset(c.x + ox, c.y + oy)
-        drawCircle(p.accent.copy(alpha = 0.16f), 34f * u, b)
+        drawCircle(p.accent.copy(alpha = 0.22f), 34f * u, b)
         drawCircle(p.accent, 19f * u, b)
+        drawCircle(p.onAccent, 4.2f * u, b)
     }
 }
 
@@ -179,16 +196,25 @@ fun EdgeLevel(deviation: Float, level: Boolean, modifier: Modifier = Modifier) {
         ring(c, r, 72, s.rings, p.dim, 3f * u)
         // Reference: true level.
         dottedLine(Offset(c.x - r * 0.9f, c.y), Offset(c.x + r * 0.9f, c.y), p.dim, 1.6f * u, 9f * u)
+        // Plumb (0°/180°) and level (90°/270°) cardinal reference marks in crisp accent.
+        for (deg in listOf(0f, 90f, 180f, 270f)) {
+            val outer = polar(c, r + 2f * u, deg)
+            val inner = polar(c, r - 12f * u, deg)
+            drawLine(p.accent, inner, outer, strokeWidth = 2.6f * u, cap = StrokeCap.Round)
+        }
         // The phone's edge.
         val d = deviation.coerceIn(-45f, 45f)
         rotate(d, c) {
-            dottedLine(Offset(c.x - r * 0.9f, c.y), Offset(c.x + r * 0.9f, c.y), if (level) p.accent else p.fg, 2.6f * u, 9f * u)
+            dottedLine(Offset(c.x - r * 0.9f, c.y), Offset(c.x + r * 0.9f, c.y), if (level) p.accent else p.fg, 2.8f * u, 9f * u)
         }
-        drawCircle(p.accent, 9f * u, c)
+        drawCircle(p.accent.copy(alpha = 0.22f), 16f * u, c)
+        drawCircle(p.accent, 9.5f * u, c)
+        drawCircle(p.onAccent, 3f * u, c)
         // Little marks at ±5 and ±10 degrees.
         for (m in listOf(-10f, -5f, 5f, 10f)) {
-            drawCircle(p.muted, 2.2f * u, polar(c, r * 0.97f, 90f + m))
-            drawCircle(p.muted, 2.2f * u, polar(c, r * 0.97f, 270f + m))
+            val col = if (m == -5f || m == 5f) p.accent.copy(alpha = 0.75f) else p.muted
+            drawCircle(col, 2.4f * u, polar(c, r * 0.97f, 90f + m))
+            drawCircle(col, 2.4f * u, polar(c, r * 0.97f, 270f + m))
         }
     }
 }

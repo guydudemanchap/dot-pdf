@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import app.dottools.ui.Haptics
 import app.dottools.ui.LocalPalette
 import app.dottools.ui.Touch
+import app.dottools.ui.isTonal
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.min
@@ -137,19 +138,20 @@ fun PressKey(
 ) {
     val p = LocalPalette.current
     val view = LocalView.current
+    val tonal = isTonal()
     var pressed by remember { mutableStateOf(false) }
     val click by rememberUpdatedState(onClick)
     val hold by rememberUpdatedState(onHold)
-    val sink by animateFloatAsState(if (pressed) 0.95f else 1f, spring(dampingRatio = 0.6f, stiffness = 900f), label = "sink")
-    val shape = RoundedCornerShape(12.dp)
+    val sink by animateFloatAsState(if (pressed) 0.94f else 1f, spring(dampingRatio = 0.5f, stiffness = 500f), label = "sink")
+    val shape = if (tonal) androidx.compose.foundation.shape.CircleShape else RoundedCornerShape(12.dp)
     Box(
         modifier
             .defaultMinSize(minWidth = 44.dp)
             .height(height)
             .scale(sink)
             .clip(shape)
-            .background(if (filled) p.accent else if (pressed) p.raise else p.surface)
-            .border(1.dp, if (filled) p.accent else p.line, shape)
+            .background(if (filled) p.accent else if (pressed) p.raise else if (tonal) p.raise else p.surface)
+            .then(if (tonal) Modifier else Modifier.border(1.dp, if (filled) p.accent else p.line, shape))
             .semantics {
                 contentDescription = description
                 role = Role.Button

@@ -105,10 +105,6 @@ fun LightTool(env: ToolEnv) {
             Label("10K", Modifier.weight(1f))
             Label("100K")
         }
-        Card { Body(b.advice, size = 14.sp) }
-        Card {
-            Body("Point the top of the screen at the light you want to measure. The reading changes in steps; you'll feel each one.", color = p.muted, size = 14.sp)
-        }
         DotButton(
             if (held == null) "Hold reading" else "Release",
             Modifier.fillMaxWidth().padding(bottom = 24.dp),

@@ -137,10 +137,15 @@ object CountdownTimer {
         when (s.phase) {
             Phase.RUNNING -> {
                 val end = minOf(s.endAt + 60_000L, now + MAX)
-                set(context, s.copy(endAt = end, runLength = s.runLength + 60_000L))
+                val added = maxOf(0L, end - s.endAt)
+                set(context, s.copy(endAt = end, runLength = minOf(MAX, s.runLength + added)))
                 schedule(context, end)
             }
-            Phase.PAUSED -> set(context, s.copy(remaining = s.remaining + 60_000L, runLength = s.runLength + 60_000L))
+            Phase.PAUSED -> {
+                val rem = minOf(MAX, s.remaining + 60_000L)
+                val added = maxOf(0L, rem - s.remaining)
+                set(context, s.copy(remaining = rem, runLength = minOf(MAX, s.runLength + added)))
+            }
             Phase.RINGING -> {
                 NotificationManagerCompat.from(context).cancel(NOTE_ID)
                 val end = now + 60_000L
@@ -325,10 +330,15 @@ object Stopwatch {
 
     val state = MutableStateFlow(State())
     private var prefs: SharedPreferences? = null
+    private var currentBoot: Int = -1
 
     fun init(context: Context) {
         val p = context.getSharedPreferences("dottools", Context.MODE_PRIVATE)
         prefs = p
+        currentBoot = runCatching {
+            android.provider.Settings.Global.getInt(context.contentResolver, android.provider.Settings.Global.BOOT_COUNT, -1)
+        }.getOrDefault(-1)
+        val savedBoot = p.getInt("sw.bootCount", -1)
         var s = State(
             running = p.getBoolean("sw.running", false),
             startedAt = p.getLong("sw.startedAt", 0L),
@@ -337,12 +347,18 @@ object Stopwatch {
             laps = p.getString("sw.laps", "")!!.split(',').mapNotNull { it.toLongOrNull() },
         )
         val up = android.os.SystemClock.elapsedRealtime()
-        if (s.running && s.startedAt > up) {
-            // The phone restarted while it ran. Carry the time over using the wall clock.
-            val extra = maxOf(0L, System.currentTimeMillis() - s.startedWall)
-            s = s.copy(banked = s.banked + extra, startedAt = up, startedWall = System.currentTimeMillis())
+        val now = System.currentTimeMillis()
+        val bootChanged = savedBoot >= 0 && currentBoot >= 0 && savedBoot != currentBoot
+        val wallVsUpGap = s.startedWall > 0L && (now - s.startedWall) - (up - s.startedAt) > 60_000L
+        val rebooted = bootChanged || s.startedAt > up || (savedBoot < 0 && wallVsUpGap)
+        if (s.running && rebooted) {
+            // The phone restarted while it ran. Carry the elapsed time over using the wall clock and persist it.
+            val extra = maxOf(0L, now - s.startedWall)
+            s = s.copy(banked = s.banked + extra, startedAt = up, startedWall = now)
+            set(s)
+        } else {
+            state.value = s
         }
-        state.value = s
     }
 
     private fun set(s: State) {
@@ -353,6 +369,7 @@ object Stopwatch {
             putLong("sw.startedWall", s.startedWall)
             putLong("sw.banked", s.banked)
             putString("sw.laps", s.laps.joinToString(","))
+            if (currentBoot >= 0) putInt("sw.bootCount", currentBoot)
             apply()
         }
     }

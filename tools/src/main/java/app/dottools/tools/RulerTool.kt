@@ -245,9 +245,7 @@ fun RulerTool(env: ToolEnv) {
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (calibrating) {
-                    Card {
-                        Body("Put a bank or ID card on the screen against the edge, starting at the top line. Nudge until the dotted line meets the card's end.", size = 14.sp)
-                    }
+                    Label("ALIGN 85.6 MM CARD TO DOTTED LINE", color = p.accent)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         DotButton("Shorter", Modifier.weight(1f), icon = Icons.Minus, touch = Touch.TICK) { Settings.setRulerScale((scale - 0.002f).coerceIn(0.85f, 1.15f)) }
                         DotButton("Longer", Modifier.weight(1f), icon = Icons.Plus, touch = Touch.TICK) { Settings.setRulerScale((scale + 0.002f).coerceIn(0.85f, 1.15f)) }
@@ -257,12 +255,6 @@ fun RulerTool(env: ToolEnv) {
                         }
                     }
                 } else {
-                    if (parts == 0) {
-                        Body(
-                            "Longer than the screen? Tap Add, slide the phone along so the end sits on the top line, and measure the rest.",
-                            color = p.muted, size = 13.sp,
-                        )
-                    }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Segmented(listOf(false to "mm", true to "inch"), inches, Modifier.weight(1f)) { Settings.setRulerInches(it) }
                         DotButton("Add", icon = Icons.Plus, touch = Touch.CLICK) { add() }

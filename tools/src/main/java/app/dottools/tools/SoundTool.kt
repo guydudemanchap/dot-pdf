@@ -100,9 +100,6 @@ fun SoundTool(env: ToolEnv) {
                 Num(if (r == null) "—" else "${r.average.roundToInt()}", 28.sp)
             }
         }
-        Card {
-            Body("An estimate from the phone's microphone, good to a few dB. Sounds above 85 dB can harm hearing with long exposure.", size = 14.sp)
-        }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
                 Label("CALIBRATION")

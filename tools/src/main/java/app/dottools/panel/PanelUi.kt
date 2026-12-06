@@ -227,7 +227,7 @@ fun HandleUi(state: PanelState, actions: PanelActions) {
                                 actions.handleMove(c.position.y)
                                 val dx = (c.position.x - down.position.x) * inward
                                 val dy = c.position.y - down.position.y
-                                if (!dragging && !held) {
+                                if (!dragging && !held && !wandered) {
                                     if (dx > slop) {
                                         dragging = true
                                         actions.dragStart()

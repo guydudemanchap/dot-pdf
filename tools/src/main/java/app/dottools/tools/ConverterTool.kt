@@ -222,21 +222,23 @@ private fun Categories(selected: Quantity, modifier: Modifier, pad: androidx.com
 private fun UnitChips(quantity: Quantity, from: MeasureUnit, pad: androidx.compose.ui.unit.Dp, onPick: (MeasureUnit) -> Unit) {
     val p = LocalPalette.current
     val list = Units.of(quantity)
-    val state = rememberLazyListState(initialFirstVisibleItemIndex = maxOf(0, list.indexOfFirst { it.id == from.id } - 1))
-    LazyRow(Modifier.fillMaxWidth(), state = state, contentPadding = PaddingValues(horizontal = pad), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        items(list, key = { it.id }) { u ->
-            val on = u.id == from.id
-            Box(
-                Modifier
-                    .height(32.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (on) p.raise else p.bg)
-                    .border(1.dp, if (on) p.accent else p.line, RoundedCornerShape(8.dp))
-                    .semantics { contentDescription = "Type in ${u.name}" }
-                    .clickable(enabled = !on) { onPick(u) }
-                    .padding(horizontal = 10.dp),
-                contentAlignment = Alignment.Center,
-            ) { Label(u.symbol.ifEmpty { u.name }, color = if (on) p.accent else p.muted, size = 10.sp) }
+    androidx.compose.runtime.key(quantity) {
+        val state = rememberLazyListState(initialFirstVisibleItemIndex = maxOf(0, list.indexOfFirst { it.id == from.id } - 1))
+        LazyRow(Modifier.fillMaxWidth(), state = state, contentPadding = PaddingValues(horizontal = pad), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(list, key = { it.id }) { u ->
+                val on = u.id == from.id
+                Box(
+                    Modifier
+                        .height(32.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (on) p.raise else p.bg)
+                        .border(1.dp, if (on) p.accent else p.line, RoundedCornerShape(8.dp))
+                        .semantics { contentDescription = "Type in ${u.name}" }
+                        .clickable(enabled = !on) { onPick(u) }
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Label(u.symbol.ifEmpty { u.name }, color = if (on) p.accent else p.muted, size = 10.sp) }
+            }
         }
     }
 }

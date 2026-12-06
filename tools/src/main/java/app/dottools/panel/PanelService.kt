@@ -288,9 +288,9 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         val v = ComposeView(windowContext)
         prepare(v)
         v.setContent { HandleUi(state, actions) }
-        // Keep Back from firing on the handle itself. Android allows up to 200 dp per edge.
-        v.addOnLayoutChangeListener { view, l, t, r, b, _, _, _, _ ->
-            ViewCompat.setSystemGestureExclusionRects(view, listOf(Rect(0, 0, r - l, b - t)))
+        // Keep Back from firing on the handle itself while closed. Android allows up to 200 dp per edge.
+        v.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+            syncHandleExclusion(view)
         }
         try {
             wm.addView(v, lp)
@@ -298,6 +298,12 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         } catch (_: Exception) {
             v.disposeComposition()
         }
+    }
+
+    private fun syncHandleExclusion(v: View? = handle) {
+        v ?: return
+        val rects = if (state.shown) emptyList() else listOf(Rect(0, 0, v.width, v.height))
+        ViewCompat.setSystemGestureExclusionRects(v, rects)
     }
 
     private fun removeHandle() {
@@ -312,9 +318,16 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
 
     private fun ensurePanel(): Boolean {
         if (panel != null) return true
-        val root = BackFrame(windowContext) {
-            Log.i(TAG, "closed by Back")
-            settle(0f)
+        val root = BackFrame(
+            windowContext,
+            isOpen = { state.progress.floatValue > 0f },
+            onBack = {
+                Log.i(TAG, "closed by Back")
+                settle(0f)
+            },
+        ).apply {
+            isFocusable = true
+            isFocusableInTouchMode = true
         }
         prepare(root)
         val compose = ComposeView(windowContext)
@@ -328,6 +341,8 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
             wm.addView(root, lp)
             panel = root
             state.shown = true
+            syncHandleExclusion()
+            root.requestFocus()
             true
         } catch (_: Exception) {
             compose.disposeComposition()
@@ -340,6 +355,7 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         panel = null
         state.shown = false
         state.switcherOpen = false
+        syncHandleExclusion()
         try {
             wm.removeViewImmediate(v)
         } catch (_: Exception) {
@@ -543,14 +559,24 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
     }
 }
 
-/** Root of the panel window. Closes the panel on Back, whichever way the phone sends it. */
-private class BackFrame(context: Context, private val onBack: () -> Unit) : FrameLayout(context) {
+/** Root of the panel window. Closes the panel on Back when open, whichever way the phone sends it. */
+private class BackFrame(
+    context: Context,
+    private val isOpen: () -> Boolean,
+    private val onBack: () -> Unit,
+) : FrameLayout(context) {
     private var callback: Any? = null
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
-            if (event.action == KeyEvent.ACTION_UP) onBack()
-            return true
+        if (event.keyCode == KeyEvent.KEYCODE_BACK && isOpen()) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                event.startTracking()
+                return true
+            }
+            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+                onBack()
+                return true
+            }
         }
         return super.dispatchKeyEvent(event)
     }
@@ -558,8 +584,8 @@ private class BackFrame(context: Context, private val onBack: () -> Unit) : Fram
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         if (Build.VERSION.SDK_INT >= 33) {
-            val cb = OnBackInvokedCallback { onBack() }
-            findOnBackInvokedDispatcher()?.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb)
+            val cb = OnBackInvokedCallback { if (isOpen()) onBack() }
+            findOnBackInvokedDispatcher()?.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, cb)
             callback = cb
         }
     }

@@ -88,8 +88,11 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import app.dottools.data.Rings
 import app.dottools.engine.SignalAudio
 import app.dottools.sensors.Torch
@@ -98,11 +101,14 @@ import app.dottools.ui.DotButton
 import app.dottools.ui.DotSlider
 import app.dottools.ui.Haptics
 import app.dottools.ui.Icons
+import app.dottools.ui.ImmersiveSystemBars
 import app.dottools.ui.Label
+import app.dottools.ui.LocalFullScreenOverlay
 import app.dottools.ui.LocalPalette
 import app.dottools.ui.LocalStyle
 import app.dottools.ui.Num
 import app.dottools.ui.Touch
+import app.dottools.ui.findActivity
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -208,15 +214,40 @@ private const val MORSE = "Morse message"
 private fun TorchFull() {
     val p = LocalPalette.current
     val view = LocalView.current
+    val overlayHost = LocalFullScreenOverlay.current
     val on by Torch.on.collectAsState()
     val level by Torch.level.collectAsState()
     val signal by Torch.signal.collectAsState()
     val pos by Torch.position.collectAsState()
     val activeAudio by SignalAudio.activeMode.collectAsState()
-    val buzzerPhase by SignalAudio.buzzerStrobePhase.collectAsState()
     val buzzerActive = activeAudio == SignalAudio.Mode.BUZZER
     var screenLight by remember { mutableStateOf<ScreenLightColor?>(null) }
     val lit = on || signal != null
+
+    if (overlayHost != null) {
+        DisposableEffect(overlayHost, screenLight, buzzerActive) {
+            overlayHost.content = when {
+                buzzerActive -> {
+                    {
+                        BackHandler { SignalAudio.stop() }
+                        BuzzerActiveOverlay {
+                            Haptics.play(view, Touch.DETENT)
+                            SignalAudio.stop()
+                        }
+                    }
+                }
+                screenLight != null -> {
+                    val initial = screenLight!!
+                    {
+                        BackHandler { screenLight = null }
+                        ScreenLightOverlay(initialColor = initial, onClose = { screenLight = null })
+                    }
+                }
+                else -> null
+            }
+            onDispose { overlayHost.content = null }
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         Column(
@@ -267,11 +298,6 @@ private fun TorchFull() {
                     repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
-            val current = Signal.entries.firstOrNull { it.title == signal }
-            Body(
-                current?.note ?: "Every signal repeats until you stop it, with the screen off too. Stop it here or from the notification.",
-                Modifier.fillMaxWidth(), color = p.muted, size = 13.sp,
-            )
 
             Label("EMERGENCY BUZZER", Modifier.fillMaxWidth().padding(top = 8.dp))
             SlideForBuzzer(
@@ -282,26 +308,23 @@ private fun TorchFull() {
                 },
                 onStop = { SignalAudio.stop() },
             )
-            Body(
-                "200 ms piercing alarm tone with rear flash and Glyph Bar strobe. Tap anywhere to stop.",
-                Modifier.fillMaxWidth(), color = p.muted, size = 13.sp,
-            )
 
             Label("MORSE", Modifier.fillMaxWidth().padding(top = 8.dp))
             MorseCard(sending = signal == MORSE, pos = pos)
             Spacer(Modifier.height(24.dp))
         }
 
-        screenLight?.let { initial ->
-            BackHandler { screenLight = null }
-            ScreenLightOverlay(initialColor = initial, onClose = { screenLight = null })
-        }
-
-        if (buzzerActive) {
-            BackHandler { SignalAudio.stop() }
-            BuzzerActiveOverlay(strobeOn = buzzerPhase) {
-                Haptics.play(view, Touch.DETENT)
-                SignalAudio.stop()
+        if (overlayHost == null) {
+            screenLight?.let { initial ->
+                BackHandler { screenLight = null }
+                ScreenLightOverlay(initialColor = initial, onClose = { screenLight = null })
+            }
+            if (buzzerActive) {
+                BackHandler { SignalAudio.stop() }
+                BuzzerActiveOverlay {
+                    Haptics.play(view, Touch.DETENT)
+                    SignalAudio.stop()
+                }
             }
         }
     }
@@ -480,8 +503,20 @@ private fun SlideTrigger(
 }
 
 @Composable
-private fun BuzzerActiveOverlay(strobeOn: Boolean, onStop: () -> Unit) {
+private fun BuzzerActiveOverlay(onStop: () -> Unit) {
     val p = LocalPalette.current
+    val context = LocalContext.current
+    val strobeOn by SignalAudio.buzzerStrobePhase.collectAsState()
+
+    ImmersiveSystemBars(active = true)
+    DisposableEffect(Unit) {
+        val window = context.findActivity()?.window
+        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
     Box(
         Modifier
             .fillMaxSize()

@@ -100,16 +100,6 @@ fun LevelTool(env: ToolEnv) {
         }
         Num(readout, 80.sp, color = if (isLevel) p.accent else p.fg)
         Label(if (held != null) "HELD · $detail" else detail)
-        Card {
-            Body(
-                if (mode == 0) {
-                    "Lay the phone on the surface. It's flat when the orange dot sits in the ring, and you'll feel a click."
-                } else {
-                    "Stand the phone on its long or short edge against the surface. The line turns orange when it's true."
-                },
-                size = 14.sp,
-            )
-        }
         Row(Modifier.fillMaxWidth().padding(bottom = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             DotButton(
                 if (held == null) "Hold" else "Release",
