@@ -597,29 +597,44 @@ private fun SlideTrigger(
 
 @Composable
 private fun BuzzerActiveOverlay(onStop: () -> Unit) {
-    val p = LocalPalette.current
     val context = LocalContext.current
     val strobeOn by SignalAudio.buzzerStrobePhase.collectAsState()
     val output by Torch.output.collectAsState()
     val outputText = when (output) {
         LightOutput.FLASH -> "FLASH"
-        LightOutput.GLYPH -> "GLYPH"
-        LightOutput.BOTH -> "FLASH + GLYPH"
+        LightOutput.GLYPH -> "GLYPH WEAVE"
+        LightOutput.BOTH -> "FLASH + GLYPH WEAVE"
     }
 
     ImmersiveSystemBars(active = true)
     DisposableEffect(Unit) {
         val window = context.findActivity()?.window
-        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val prevBrightness = window?.attributes?.screenBrightness ?: -1f
+        window?.let {
+            it.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            val lp = it.attributes
+            lp.screenBrightness = 1f
+            it.attributes = lp
+        }
         onDispose {
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            window?.let {
+                it.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                val lp = it.attributes
+                lp.screenBrightness = prevBrightness
+                it.attributes = lp
+            }
         }
     }
+
+    val nothingRed = Color(0xFFD71921)
+    val bg = if (strobeOn) nothingRed else Color.White
+    val primaryInk = if (strobeOn) Color.White else nothingRed
+    val secondaryInk = if (strobeOn) Color.White.copy(alpha = 0.85f) else Color.Black
 
     Box(
         Modifier
             .fillMaxSize()
-            .background(if (strobeOn) p.accent else Color.Black)
+            .background(bg)
             .semantics { contentDescription = "Emergency buzzer active. Tap anywhere to stop." }
             .pointerInput(Unit) { detectTapGestures { onStop() } },
         contentAlignment = Alignment.Center,
@@ -629,9 +644,9 @@ private fun BuzzerActiveOverlay(onStop: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.padding(24.dp),
         ) {
-            Num("BUZZER", 40.sp, color = if (strobeOn) p.onAccent else p.accent)
-            Label("200 MS ALARM · $outputText", color = if (strobeOn) p.onAccent else p.fg, size = 12.sp)
-            Label("TAP ANYWHERE TO STOP", color = if (strobeOn) p.onAccent else p.muted, size = 13.sp)
+            Num("BUZZER", 40.sp, color = primaryInk)
+            Label("200 MS ALARM · $outputText", color = secondaryInk, size = 12.sp)
+            Label("TAP ANYWHERE TO STOP", color = primaryInk, size = 13.sp)
         }
     }
 }

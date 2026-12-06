@@ -133,13 +133,40 @@ object Torch {
         }
     }
 
-    /** Pulse the currently selected output (used by the 200 ms Emergency Buzzer). */
+    /** Pulse the currently selected output (used for stop/reset). */
     fun pulseOutput(enabled: Boolean) {
         if (!enabled) {
             if (on.value) setFlash(false)
             if (glyphOn.value) setGlyph(false) else GlyphBridge.off()
         } else {
             apply(true)
+        }
+    }
+
+    /**
+     * 200 ms Emergency Buzzer strobe:
+     * - Flash (when Flash/Both): toggles rear flash on [phase].
+     * - Glyph (when Glyph/Both): weaves alternating Phone (4a) zones A1+A3+A5 <-> A2+A4+A6.
+     */
+    fun pulseBuzzer(phase: Boolean) {
+        val out = output.value
+        if (out == LightOutput.FLASH || out == LightOutput.BOTH) {
+            setFlash(phase)
+        } else if (on.value) {
+            setFlash(false)
+        }
+        if (out == LightOutput.GLYPH || out == LightOutput.BOTH) {
+            glyphOn.value = true
+            val weave = if (phase) {
+                floatArrayOf(1f, 0f, 1f, 0f, 1f, 0f) // A1 + A3 + A5
+            } else {
+                floatArrayOf(0f, 1f, 0f, 1f, 0f, 1f) // A2 + A4 + A6
+            }
+            val mask = glyphZones.value
+            val masked = FloatArray(6) { i -> if (mask.getOrElse(i) { true }) weave[i] else 0f }
+            GlyphBridge.setZones(if (masked.any { it > 0f }) masked else weave)
+        } else if (glyphOn.value) {
+            setGlyph(false)
         }
     }
 

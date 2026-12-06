@@ -6,6 +6,7 @@ import app.dottools.data.CrashLog
 import app.dottools.data.Settings
 import app.dottools.engine.CountdownTimer
 import app.dottools.engine.Metronome
+import app.dottools.engine.SignalAudio
 import app.dottools.engine.Stopwatch
 import app.dottools.engine.Trail
 import app.dottools.sensors.Torch
@@ -16,6 +17,7 @@ class ToolsApp : Application() {
         CrashLog.install(this)
         Settings.init(this)
         Torch.init(this)
+        SignalAudio.init(this)
         Metronome.init(this)
         CountdownTimer.init(this)
         Stopwatch.init(this)
