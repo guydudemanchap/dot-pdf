@@ -111,15 +111,7 @@ object SignalAudio {
             while (isActive && running) {
                 phase = !phase
                 _buzzerStrobePhase.value = phase
-                runCatching {
-                    if (phase) {
-                        if (!Torch.on.value) Torch.toggle()
-                        GlyphBridge.fillZones(6)
-                    } else {
-                        if (Torch.on.value) Torch.toggle()
-                        GlyphBridge.off()
-                    }
-                }
+                runCatching { Torch.pulseOutput(phase) }
                 delay(200L)
             }
         }
@@ -158,8 +150,8 @@ object SignalAudio {
         strobeJob = null
         audioThread?.let { runCatching { it.join(120) } }
         audioThread = null
-        if (_activeMode.value == Mode.BUZZER && Torch.on.value) {
-            runCatching { Torch.toggle() }
+        if (_activeMode.value == Mode.BUZZER) {
+            runCatching { Torch.pulseOutput(false) }
         }
         _activeMode.value = null
         _buzzerStrobePhase.value = false

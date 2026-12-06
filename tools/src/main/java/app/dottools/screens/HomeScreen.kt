@@ -149,9 +149,10 @@ fun HomeScreen(
 private fun isTileActive(id: ToolId): Boolean = when (id) {
     ToolId.TORCH -> {
         val on by Torch.on.collectAsState()
+        val glyphOn by Torch.glyphOn.collectAsState()
         val sig by Torch.signal.collectAsState()
         val audio by SignalAudio.activeMode.collectAsState()
-        on || sig != null || audio == SignalAudio.Mode.BUZZER
+        on || glyphOn || sig != null || audio == SignalAudio.Mode.BUZZER
     }
     ToolId.WHISTLE -> {
         val audio by SignalAudio.activeMode.collectAsState()
@@ -228,7 +229,9 @@ private fun LiveValue(id: ToolId) {
         }
         ToolId.TORCH -> {
             val on by Torch.on.collectAsState()
-            Num(if (on) "ON" else "OFF", 30.sp, color = if (on) p.accent else p.fg)
+            val glyphOn by Torch.glyphOn.collectAsState()
+            val lit = on || glyphOn
+            Num(if (lit) "ON" else "OFF", 30.sp, color = if (lit) p.accent else p.fg)
         }
         ToolId.COUNTER -> {
             val c by Settings.counter.collectAsState()

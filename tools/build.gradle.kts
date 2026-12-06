@@ -88,5 +88,8 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:$camerax")
     implementation("androidx.camera:camera-view:$camerax")
 
+    // Nothing Phone (4a) Glyph Bar SDK (DEVICE_25111 A1..A6).
+    implementation(files("libs/GlyphMatrixSDK.aar"))
+
     testImplementation("junit:junit:4.13.2")
 }

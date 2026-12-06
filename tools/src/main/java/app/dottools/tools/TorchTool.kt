@@ -93,8 +93,10 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.clickable
 import app.dottools.data.Rings
 import app.dottools.engine.SignalAudio
+import app.dottools.sensors.LightOutput
 import app.dottools.sensors.Torch
 import app.dottools.ui.Body
 import app.dottools.ui.DotButton
@@ -109,6 +111,7 @@ import app.dottools.ui.LocalStyle
 import app.dottools.ui.Num
 import app.dottools.ui.Touch
 import app.dottools.ui.findActivity
+import app.dottools.ui.isTonal
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -119,6 +122,8 @@ fun TorchTool(env: ToolEnv) {
     val s = LocalStyle.current
     val view = LocalView.current
     val on by Torch.on.collectAsState()
+    val glyphOn by Torch.glyphOn.collectAsState()
+    val output by Torch.output.collectAsState()
     val level by Torch.level.collectAsState()
     val sos by Torch.sos.collectAsState()
 
@@ -127,14 +132,14 @@ fun TorchTool(env: ToolEnv) {
         return
     }
 
-    if (!Torch.available) {
+    if (!Torch.available && output == LightOutput.FLASH) {
         Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
             Body("This phone doesn't let apps use the flash right now. Close the camera if it's open.", color = p.muted, size = 14.sp)
         }
         return
     }
 
-    val lit = on || sos
+    val lit = on || glyphOn || sos
     val glow by animateColorAsState(if (lit) p.accent else p.raise, label = "glow")
     val press by animateFloatAsState(if (lit) 1f else 0.94f, spring(dampingRatio = 0.5f, stiffness = 500f), label = "press")
     val ringColor = if (lit) p.accent else p.dim
@@ -179,7 +184,7 @@ fun TorchTool(env: ToolEnv) {
         Label(
             when {
                 sos -> "SOS · TAP TO STOP"
-                on -> "ON"
+                on || glyphOn -> "ON · ${output.label.uppercase()}"
                 else -> "OFF"
             },
             color = if (lit) p.accent else p.muted,
@@ -209,20 +214,25 @@ fun TorchTool(env: ToolEnv) {
 
 private const val MORSE = "Morse message"
 
-/** The full torch: power, brightness, screen light, slide-to-start SOS, emergency buzzer, and Morse. */
+/** The full torch: power, light output (Flash / Glyph / Both), brightness/zones, screen light, SOS, emergency buzzer, and Morse. */
 @Composable
 private fun TorchFull() {
     val p = LocalPalette.current
     val view = LocalView.current
     val overlayHost = LocalFullScreenOverlay.current
     val on by Torch.on.collectAsState()
+    val glyphOn by Torch.glyphOn.collectAsState()
+    val output by Torch.output.collectAsState()
+    val zones by Torch.glyphZones.collectAsState()
     val level by Torch.level.collectAsState()
     val signal by Torch.signal.collectAsState()
     val pos by Torch.position.collectAsState()
     val activeAudio by SignalAudio.activeMode.collectAsState()
     val buzzerActive = activeAudio == SignalAudio.Mode.BUZZER
     var screenLight by remember { mutableStateOf<ScreenLightColor?>(null) }
-    val lit = on || signal != null
+    val lit = on || glyphOn || signal != null
+    val usesGlyph = output == LightOutput.GLYPH || output == LightOutput.BOTH
+    val usesFlash = output == LightOutput.FLASH || output == LightOutput.BOTH
 
     if (overlayHost != null) {
         DisposableEffect(overlayHost, screenLight, buzzerActive) {
@@ -256,7 +266,7 @@ private fun TorchFull() {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(Modifier.height(4.dp))
-            if (!Torch.available) {
+            if (usesFlash && !Torch.available) {
                 Body("This phone isn't letting apps use the flash right now. Close the camera if it's open.", Modifier.fillMaxWidth(), color = p.accent, size = 14.sp)
             }
             PowerButton(lit, Modifier.widthIn(max = 210.dp).fillMaxWidth()) {
@@ -265,15 +275,44 @@ private fun TorchFull() {
             }
             Label(
                 when {
-                    signal != null -> "${signal!!.uppercase()} · TAP TO STOP"
-                    on -> "ON"
+                    signal != null -> "${signal!!.uppercase()} · ${output.label.uppercase()} · TAP TO STOP"
+                    on || glyphOn -> "ON · ${output.label.uppercase()}"
                     else -> "OFF"
                 },
                 color = if (lit) p.accent else p.muted, size = 13.sp,
             )
-            if (Torch.maxLevel > 1) {
+
+            Label("LIGHT OUTPUT", Modifier.fillMaxWidth().padding(top = 4.dp))
+            Segmented(
+                options = listOf(
+                    LightOutput.FLASH to "Flash",
+                    LightOutput.GLYPH to "Glyph",
+                    LightOutput.BOTH to "Both",
+                ),
+                selected = output,
+                modifier = Modifier.fillMaxWidth(),
+                onSelect = { Torch.setOutput(it) },
+            )
+            if (usesGlyph) {
+                GlyphZoneStrip(
+                    zones = zones,
+                    live = glyphOn,
+                    onToggle = { Torch.toggleGlyphZone(it) },
+                )
+                val activeCount = zones.count { it }
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Label("BRIGHTNESS · $level OF ${Torch.maxLevel}")
+                    Label("GLYPH ZONES · $activeCount OF 6")
+                    DotSlider(
+                        value = (activeCount - 1).coerceAtLeast(0) / 5f,
+                        onChange = { f -> Torch.setGlyphZoneCount(1 + (f * 5).roundToInt()) },
+                        steps = 5,
+                        description = "Glyph zones brightness",
+                    )
+                }
+            }
+            if (usesFlash && Torch.maxLevel > 1) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Label("FLASH BRIGHTNESS · $level OF ${Torch.maxLevel}")
                     val steps = (Torch.maxLevel - 1).coerceAtLeast(1)
                     DotSlider((level - 1f) / steps, { f -> Torch.setLevel(1 + (f * steps).roundToInt()) }, steps = steps, description = "Torch brightness")
                 }
@@ -325,6 +364,60 @@ private fun TorchFull() {
                     Haptics.play(view, Touch.DETENT)
                     SignalAudio.stop()
                 }
+            }
+        }
+    }
+}
+
+/** Compact 6-square A1–A6 strip for Phone (4a)'s Glyph Bar zones. */
+@Composable
+private fun GlyphZoneStrip(
+    zones: List<Boolean>,
+    live: Boolean,
+    onToggle: (Int) -> Unit,
+) {
+    val p = LocalPalette.current
+    val view = LocalView.current
+    val tonal = isTonal()
+    val shape = if (tonal) RoundedCornerShape(12.dp) else SmallCorner
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (i in 0 until 6) {
+            val selected = zones.getOrElse(i) { false }
+            val litNow = selected && live
+            val bg = when {
+                litNow -> p.accent
+                selected -> p.accent.copy(alpha = 0.2f)
+                tonal -> p.raise
+                else -> p.surface
+            }
+            val borderMod = when {
+                selected -> Modifier.border(1.5.dp, p.accent, shape)
+                tonal -> Modifier
+                else -> Modifier.border(1.dp, p.line, shape)
+            }
+            Box(
+                Modifier
+                    .weight(1f)
+                    .aspectRatio(1f)
+                    .clip(shape)
+                    .background(bg)
+                    .then(borderMod)
+                    .semantics { contentDescription = "Glyph zone A${i + 1}, ${if (selected) "on" else "off"}" }
+                    .clickable {
+                        Haptics.play(view, Touch.DETENT)
+                        onToggle(i)
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Label(
+                    "A${i + 1}",
+                    color = when {
+                        litNow -> p.onAccent
+                        selected -> p.fg
+                        else -> p.muted
+                    },
+                    size = 11.sp,
+                )
             }
         }
     }
@@ -507,6 +600,12 @@ private fun BuzzerActiveOverlay(onStop: () -> Unit) {
     val p = LocalPalette.current
     val context = LocalContext.current
     val strobeOn by SignalAudio.buzzerStrobePhase.collectAsState()
+    val output by Torch.output.collectAsState()
+    val outputText = when (output) {
+        LightOutput.FLASH -> "FLASH"
+        LightOutput.GLYPH -> "GLYPH"
+        LightOutput.BOTH -> "FLASH + GLYPH"
+    }
 
     ImmersiveSystemBars(active = true)
     DisposableEffect(Unit) {
@@ -531,7 +630,7 @@ private fun BuzzerActiveOverlay(onStop: () -> Unit) {
             modifier = Modifier.padding(24.dp),
         ) {
             Num("BUZZER", 40.sp, color = if (strobeOn) p.onAccent else p.accent)
-            Label("200 MS ALARM · FLASH + GLYPH", color = if (strobeOn) p.onAccent else p.fg, size = 12.sp)
+            Label("200 MS ALARM · $outputText", color = if (strobeOn) p.onAccent else p.fg, size = 12.sp)
             Label("TAP ANYWHERE TO STOP", color = if (strobeOn) p.onAccent else p.muted, size = 13.sp)
         }
     }

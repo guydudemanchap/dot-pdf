@@ -9,6 +9,7 @@ import android.os.Looper
 import android.os.SystemClock
 import app.dottools.core.Signal
 import app.dottools.core.Step
+import app.dottools.hardware.GlyphBridge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -18,9 +19,19 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-/** The camera flash as a torch, with brightness steps where the phone supports them. */
+enum class LightOutput(val label: String) {
+    FLASH("Flash"),
+    GLYPH("Glyph"),
+    BOTH("Both"),
+}
+
+/** The camera flash and Phone (4a) Glyph Bar as a unified torch with brightness/zone steps. */
 object Torch {
     val on = MutableStateFlow(false)
+    val glyphOn = MutableStateFlow(false)
+    val output = MutableStateFlow(LightOutput.FLASH)
+    /** Enabled mask for Phone (4a) Glyph Bar zones A1 (0, top) .. A6 (5, bottom). */
+    val glyphZones = MutableStateFlow(List(6) { true })
     val level = MutableStateFlow(1)
     /** True while any signal (SOS, Morse, beacon…) is flashing. */
     val sos = MutableStateFlow(false)
@@ -75,7 +86,7 @@ object Torch {
         }
     }
 
-    private fun apply(enabled: Boolean) {
+    private fun setFlash(enabled: Boolean) {
         val id = cameraId ?: return
         val m = manager ?: return
         try {
@@ -89,16 +100,105 @@ object Torch {
         }
     }
 
+    private fun zoneLevels(): FloatArray {
+        val mask = glyphZones.value
+        val any = mask.any { it }
+        return FloatArray(6) { i -> if (any) (if (mask.getOrElse(i) { false }) 1f else 0f) else 1f }
+    }
+
+    private fun setGlyph(enabled: Boolean) {
+        glyphOn.value = enabled
+        if (enabled) {
+            if (glyphZones.value.none { it }) glyphZones.value = List(6) { true }
+            GlyphBridge.setZones(zoneLevels())
+        } else {
+            GlyphBridge.off()
+        }
+    }
+
+    private fun apply(enabled: Boolean) {
+        when (output.value) {
+            LightOutput.FLASH -> {
+                if (glyphOn.value) setGlyph(false)
+                setFlash(enabled)
+            }
+            LightOutput.GLYPH -> {
+                if (on.value) setFlash(false)
+                setGlyph(enabled)
+            }
+            LightOutput.BOTH -> {
+                setFlash(enabled)
+                setGlyph(enabled)
+            }
+        }
+    }
+
+    /** Pulse the currently selected output (used by the 200 ms Emergency Buzzer). */
+    fun pulseOutput(enabled: Boolean) {
+        if (!enabled) {
+            if (on.value) setFlash(false)
+            if (glyphOn.value) setGlyph(false) else GlyphBridge.off()
+        } else {
+            apply(true)
+        }
+    }
+
+    fun isOutputLit(): Boolean = when (output.value) {
+        LightOutput.FLASH -> on.value
+        LightOutput.GLYPH -> glyphOn.value
+        LightOutput.BOTH -> on.value || glyphOn.value
+    }
+
+    fun setOutput(next: LightOutput) {
+        if (output.value == next) return
+        val wasLit = isOutputLit()
+        val runningSignal = signal.value != null
+        output.value = next
+        if (runningSignal) {
+            if (next == LightOutput.GLYPH && on.value) setFlash(false)
+            if (next == LightOutput.FLASH && glyphOn.value) setGlyph(false)
+        } else if (wasLit) {
+            apply(true)
+        } else {
+            if (next == LightOutput.FLASH && glyphOn.value) setGlyph(false)
+            if (next == LightOutput.GLYPH && on.value) setFlash(false)
+        }
+    }
+
+    fun toggleGlyphZone(index: Int) {
+        if (index !in 0 until 6) return
+        val next = glyphZones.value.toMutableList()
+        next[index] = !next[index]
+        glyphZones.value = next
+        if (glyphOn.value && output.value != LightOutput.FLASH) {
+            if (next.none { it }) {
+                setGlyph(false)
+            } else {
+                GlyphBridge.setZones(FloatArray(6) { i -> if (next[i]) 1f else 0f })
+            }
+        }
+    }
+
+    /** Light [count] zones from bottom (A6, index 5) upward (A1, index 0). */
+    fun setGlyphZoneCount(count: Int) {
+        val n = count.coerceIn(1, 6)
+        val next = List(6) { i -> i >= 6 - n }
+        glyphZones.value = next
+        if (glyphOn.value && output.value != LightOutput.FLASH) {
+            GlyphBridge.setZones(FloatArray(6) { i -> if (next[i]) 1f else 0f })
+        }
+    }
+
     fun set(enabled: Boolean) {
         stopSos()
         apply(enabled)
     }
 
-    fun toggle() = set(!on.value)
+    fun toggle() = set(!isOutputLit())
 
     fun setLevel(l: Int) {
         level.value = l.coerceIn(1, maxLevel)
-        if (on.value) apply(true)
+        if (on.value && output.value != LightOutput.GLYPH) setFlash(true)
     }
 
     /** Plays the international SOS. */
@@ -110,7 +210,8 @@ object Torch {
      */
     fun play(name: String, steps: List<Step>, repeat: Boolean) {
         stopSignal()
-        if (steps.isEmpty() || cameraId == null) return
+        if (steps.isEmpty()) return
+        if (output.value == LightOutput.FLASH && cameraId == null) return
         signal.value = name
         position.value = -1
         sos.value = true
@@ -131,7 +232,7 @@ object Torch {
                 } while (repeat && isActive)
             } finally {
                 // A newer signal may already own the light; only switch it off if it's still ours.
-                if (sosJob == null || sosJob === me) apply(false)
+                if (sosJob == null || sosJob === me) pulseOutput(false)
                 if (isActive) {
                     // Finished on its own (a single Morse message): tidy up.
                     signal.value = null
@@ -149,7 +250,7 @@ object Torch {
             sos.value = false
             signal.value = null
             position.value = -1
-            apply(false)
+            pulseOutput(false)
         }
     }
 
