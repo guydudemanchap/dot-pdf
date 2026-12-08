@@ -63,6 +63,7 @@ fun ToolContent(id: ToolId, env: ToolEnv, modifier: Modifier = Modifier) {
             ToolId.TONE -> ToneTool(env)
             ToolId.PROTRACTOR -> ProtractorTool(env)
             ToolId.PING -> PingTool(env)
+            ToolId.FLUXMAP -> FluxMapTool(env)
         }
     }
 }

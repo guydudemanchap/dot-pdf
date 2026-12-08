@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -123,11 +124,16 @@ fun TorchTool(env: ToolEnv) {
     val p = LocalPalette.current
     val s = LocalStyle.current
     val view = LocalView.current
+    val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        if (!Torch.available) Torch.init(context)
+    }
     val on by Torch.on.collectAsState()
     val glyphOn by Torch.glyphOn.collectAsState()
     val output by Torch.output.collectAsState()
     val level by Torch.level.collectAsState()
     val sos by Torch.sos.collectAsState()
+    val flashError by Torch.flashError.collectAsState()
 
     if (!env.compact) {
         TorchFull()
@@ -136,7 +142,7 @@ fun TorchTool(env: ToolEnv) {
 
     if (!Torch.available && output == LightOutput.FLASH) {
         Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-            Label("FLASH BUSY", color = p.accent)
+            Label(flashError ?: "FLASH BUSY", color = p.accent)
         }
         return
     }
@@ -187,9 +193,10 @@ fun TorchTool(env: ToolEnv) {
             when {
                 sos -> "SOS · TAP TO STOP"
                 on || glyphOn -> "ON · ${output.label.uppercase()}"
+                flashError != null && output != LightOutput.GLYPH -> flashError!!
                 else -> "OFF"
             },
-            color = if (lit) p.accent else p.muted,
+            color = if (lit || (flashError != null && output != LightOutput.GLYPH)) p.accent else p.muted,
             size = 13.sp,
         )
         if (Torch.maxLevel > 1) {
@@ -221,7 +228,11 @@ private const val MORSE = "Morse message"
 private fun TorchFull() {
     val p = LocalPalette.current
     val view = LocalView.current
+    val context = LocalContext.current
     val overlayHost = LocalFullScreenOverlay.current
+    LaunchedEffect(Unit) {
+        if (!Torch.available) Torch.init(context)
+    }
     val on by Torch.on.collectAsState()
     val glyphOn by Torch.glyphOn.collectAsState()
     val output by Torch.output.collectAsState()
@@ -229,6 +240,7 @@ private fun TorchFull() {
     val level by Torch.level.collectAsState()
     val signal by Torch.signal.collectAsState()
     val pos by Torch.position.collectAsState()
+    val flashError by Torch.flashError.collectAsState()
     val activeAudio by SignalAudio.activeMode.collectAsState()
     val buzzerActive = activeAudio == SignalAudio.Mode.BUZZER
     var screenLight by remember { mutableStateOf<ScreenLightColor?>(null) }
@@ -268,9 +280,6 @@ private fun TorchFull() {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(Modifier.height(4.dp))
-            if (usesFlash && !Torch.available) {
-                Label("FLASH BUSY", Modifier.fillMaxWidth(), color = p.accent)
-            }
             PowerButton(lit, Modifier.widthIn(max = 210.dp).fillMaxWidth()) {
                 Haptics.play(view, if (lit) Touch.CLICK else Touch.CONFIRM)
                 if (signal != null) Torch.stopSignal() else Torch.toggle()
@@ -293,10 +302,25 @@ private fun TorchFull() {
             Row(
                 Modifier.fillMaxWidth().padding(top = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Label("LIGHT OUTPUT")
-                Box(Modifier.size(7.dp).clip(CircleShape).background(statusDot))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Label("LIGHT OUTPUT")
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(statusDot))
+                }
+                val err = if (usesFlash) (flashError ?: if (!Torch.available) "FLASH BUSY" else null) else null
+                if (err != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(p.accent))
+                        Label(err, color = p.accent, size = 9.sp)
+                    }
+                }
             }
             Segmented(
                 options = listOf(
@@ -516,13 +540,18 @@ private fun SlideTrigger(
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val knob = remember { Animatable(if (active) 1f else 0f) }
+    val curActive by rememberUpdatedState(active)
+    val curOnActivate by rememberUpdatedState(onActivate)
+    val curOnStop by rememberUpdatedState(onStop)
     LaunchedEffect(active) { knob.animateTo(if (active) 1f else 0f, spring(dampingRatio = 0.8f, stiffness = 500f)) }
     val shape = RoundedCornerShape(32.dp)
     val marks = 12
+    val threshold = 0.78f
     BoxWithConstraints(
         Modifier
             .fillMaxWidth()
             .height(64.dp)
+            .systemGestureExclusion()
             .clip(shape)
             .background(p.surface)
             .border(1.dp, if (active) p.accent else p.line, shape)
@@ -531,7 +560,7 @@ private fun SlideTrigger(
                 if (active) {
                     detectTapGestures {
                         Haptics.play(view, Touch.DETENT)
-                        onStop()
+                        curOnStop()
                     }
                     return@pointerInput
                 }
@@ -540,30 +569,52 @@ private fun SlideTrigger(
                 val travel = (size.width - knobPx - 2 * pad).coerceAtLeast(1f)
                 var at = 0f
                 var lastMark = 0
+                var fired = false
                 detectHorizontalDragGestures(
                     onDragStart = {
                         at = knob.value
                         lastMark = (at * marks).toInt()
+                        fired = false
                         Haptics.play(view, Touch.TICK)
                     },
                     onDragEnd = {
-                        if (at >= 0.92f) {
-                            Haptics.play(view, Touch.CONFIRM)
-                            scope.launch { knob.animateTo(1f) }
-                            onActivate()
-                        } else {
-                            scope.launch { knob.animateTo(0f, spring(dampingRatio = 0.7f, stiffness = 600f)) }
+                        if (!fired || !curActive) {
+                            scope.launch {
+                                knob.animateTo(
+                                    if (curActive) 1f else 0f,
+                                    spring(dampingRatio = 0.7f, stiffness = 600f),
+                                )
+                            }
                         }
                     },
-                    onDragCancel = { scope.launch { knob.animateTo(0f) } },
+                    onDragCancel = {
+                        scope.launch {
+                            knob.animateTo(
+                                if (curActive) 1f else 0f,
+                                spring(dampingRatio = 0.7f, stiffness = 600f),
+                            )
+                        }
+                    },
                 ) { change, dx ->
                     change.consume()
+                    if (fired) return@detectHorizontalDragGestures
                     at = (at + dx / travel).coerceIn(0f, 1f)
                     scope.launch { knob.snapTo(at) }
                     val mark = (at * marks).toInt()
                     if (mark != lastMark) {
                         lastMark = mark
-                        Haptics.play(view, if (mark == marks) Touch.DETENT else Touch.TICK)
+                        Haptics.play(view, if (at >= threshold) Touch.DETENT else Touch.TICK)
+                    }
+                    if (at >= threshold) {
+                        fired = true
+                        Haptics.play(view, Touch.CONFIRM)
+                        curOnActivate()
+                        scope.launch {
+                            knob.animateTo(
+                                if (curActive) 1f else 0f,
+                                spring(dampingRatio = 0.8f, stiffness = 520f),
+                            )
+                        }
                     }
                 }
             },
@@ -598,13 +649,13 @@ private fun SlideTrigger(
                 .offset { IntOffset((travel.toPx() * knob.value).roundToInt(), 0) }
                 .size(knobSize)
                 .clip(CircleShape)
-                .background(if (active || knob.value > 0.92f) p.accent else p.raise)
+                .background(if (active || knob.value >= threshold) p.accent else p.raise)
                 .border(1.dp, if (active) p.accent else p.line, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 knobLabel,
-                style = numStyle(if (knobLabel.length > 3) 12.sp else 14.sp, if (active || knob.value > 0.92f) p.onAccent else p.fg),
+                style = numStyle(if (knobLabel.length > 3) 12.sp else 14.sp, if (active || knob.value >= threshold) p.onAccent else p.fg),
             )
         }
     }

@@ -313,6 +313,7 @@ private fun ToolTile(id: ToolId, tonal: Boolean, onClick: () -> Unit) {
         ToolId.TONE -> TileShell(id, false, tonal, shape, interaction, press, onClick) { Label("20–20K HZ", color = p.fg) }
         ToolId.PROTRACTOR -> TileShell(id, false, tonal, shape, interaction, press, onClick) { Label("0°–180° · %", color = p.fg) }
         ToolId.PING -> TileShell(id, false, tonal, shape, interaction, press, onClick) { Label("DBM · MS", color = p.fg) }
+        ToolId.FLUXMAP -> TileShell(id, false, tonal, shape, interaction, press, onClick) { Label("2D X-RAY", color = p.fg) }
     }
 }
 

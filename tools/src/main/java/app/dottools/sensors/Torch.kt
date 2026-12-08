@@ -1,12 +1,14 @@
 package app.dottools.sensors
 
 import android.content.Context
+import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import app.dottools.core.Signal
 import app.dottools.core.Step
 import app.dottools.hardware.GlyphBridge
@@ -28,6 +30,8 @@ enum class LightOutput(val label: String) {
 
 /** The camera flash and Phone (4a) Glyph Bar as a unified torch with brightness/zone steps. */
 object Torch {
+    private const val TAG = "DotTorch"
+
     val on = MutableStateFlow(false)
     val glyphOn = MutableStateFlow(false)
     val output = MutableStateFlow(LightOutput.FLASH)
@@ -42,6 +46,10 @@ object Torch {
 
     /** Which character of a Morse message is being sent, or −1. */
     val position = MutableStateFlow(-1)
+
+    /** Non-null when camera flash fails (e.g., CAMERA_IN_USE); cleared on next successful toggle. */
+    val flashError = MutableStateFlow<String?>(null)
+
     var maxLevel = 1
         private set
     var available = false
@@ -49,6 +57,9 @@ object Torch {
 
     private var manager: CameraManager? = null
     private var cameraId: String? = null
+    private var backFlashIds: List<String> = emptyList()
+    private var maxStrengthById: Map<String, Int> = emptyMap()
+    private var callbackRegistered = false
     private var sosJob: Job? = null
     private var statusJob: Job? = null
     @Volatile private var userPickedOutput = false
@@ -66,49 +77,148 @@ object Torch {
                 }
             }
         }
-        val m = context.getSystemService(CameraManager::class.java) ?: return
+        discoverCameras(context.applicationContext)
+    }
+
+    private fun ensureInitialized() {
+        if (manager != null && cameraId != null && backFlashIds.isNotEmpty()) return
+        val ctx = appContext ?: return
+        discoverCameras(ctx)
+    }
+
+    @Synchronized
+    private fun discoverCameras(context: Context) {
+        val m = manager ?: context.getSystemService(CameraManager::class.java) ?: return
         manager = m
         try {
             val ids = m.cameraIdList
-            cameraId = ids.firstOrNull { id ->
-                val ch = m.getCameraCharacteristics(id)
-                ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
-                    ch.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
-            } ?: ids.firstOrNull { m.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }
-            val id = cameraId ?: return
-            available = true
-            if (Build.VERSION.SDK_INT >= 33) {
-                maxLevel = (m.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1).coerceAtLeast(1)
-                level.value = maxLevel
+            val backCandidates = mutableListOf<String>()
+            val otherCandidates = mutableListOf<String>()
+            val strengthMap = mutableMapOf<String, Int>()
+            for (id in ids) {
+                val ch = runCatching { m.getCameraCharacteristics(id) }.getOrNull() ?: continue
+                if (ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true) {
+                    val facing = ch.get(CameraCharacteristics.LENS_FACING)
+                    if (facing == CameraCharacteristics.LENS_FACING_BACK) {
+                        backCandidates += id
+                    } else {
+                        otherCandidates += id
+                    }
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        val sMax = (ch.get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1).coerceAtLeast(1)
+                        strengthMap[id] = sMax
+                    }
+                }
             }
-            m.registerTorchCallback(
-                object : CameraManager.TorchCallback() {
-                    override fun onTorchModeChanged(changed: String, enabled: Boolean) {
-                        if (changed == cameraId) on.value = enabled
-                    }
+            val ordered = backCandidates + otherCandidates
+            backFlashIds = ordered
+            maxStrengthById = strengthMap
+            if (cameraId == null || cameraId !in ordered) {
+                cameraId = ordered.firstOrNull()
+            }
+            val id = cameraId
+            available = id != null
+            if (id != null && Build.VERSION.SDK_INT >= 33) {
+                maxLevel = (strengthMap[id] ?: 1).coerceAtLeast(1)
+                if (level.value > maxLevel || level.value < 1) {
+                    level.value = maxLevel
+                }
+            }
+            if (!callbackRegistered) {
+                callbackRegistered = true
+                m.registerTorchCallback(
+                    object : CameraManager.TorchCallback() {
+                        override fun onTorchModeChanged(changed: String, enabled: Boolean) {
+                            if (changed == cameraId) {
+                                on.value = enabled
+                                if (enabled) flashError.value = null
+                            }
+                        }
 
-                    override fun onTorchStrengthLevelChanged(changed: String, newStrengthLevel: Int) {
-                        if (changed == cameraId && newStrengthLevel > 0) level.value = newStrengthLevel
-                    }
-                },
-                Handler(Looper.getMainLooper()),
-            )
-        } catch (_: Exception) {
+                        override fun onTorchStrengthLevelChanged(changed: String, newStrengthLevel: Int) {
+                            if (changed == cameraId && newStrengthLevel > 0) level.value = newStrengthLevel
+                        }
+
+                        override fun onTorchModeUnavailable(unavailableId: String) {
+                            if (unavailableId == cameraId) {
+                                on.value = false
+                            }
+                        }
+                    },
+                    Handler(Looper.getMainLooper()),
+                )
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Camera flash discovery failed", e)
             available = false
         }
     }
 
     private fun setFlash(enabled: Boolean) {
-        val id = cameraId ?: return
-        val m = manager ?: return
-        try {
-            if (enabled && Build.VERSION.SDK_INT >= 33 && maxLevel > 1) {
-                m.turnOnTorchWithStrengthLevel(id, level.value.coerceIn(1, maxLevel))
-            } else {
-                m.setTorchMode(id, enabled)
+        ensureInitialized()
+        val m = manager ?: run {
+            Log.w(TAG, "setFlash($enabled) skipped: CameraManager unavailable")
+            flashError.value = "NO FLASH"
+            return
+        }
+        val candidates = buildList {
+            cameraId?.let { add(it) }
+            for (id in backFlashIds) {
+                if (id !in this) add(id)
             }
-        } catch (_: Exception) {
-            // camera busy (another app is using it)
+        }
+        if (candidates.isEmpty()) {
+            Log.w(TAG, "setFlash($enabled) skipped: no flash-capable camera IDs found")
+            available = false
+            flashError.value = "NO FLASH"
+            return
+        }
+
+        var lastAccessReason: Int? = null
+        for (id in candidates) {
+            val result = if (enabled) {
+                val idMax = maxStrengthById[id] ?: maxLevel
+                val strengthResult = if (Build.VERSION.SDK_INT >= 33 && idMax > 1) {
+                    runCatching {
+                        m.turnOnTorchWithStrengthLevel(id, level.value.coerceIn(1, idMax))
+                    }.onFailure { err ->
+                        Log.w(TAG, "turnOnTorchWithStrengthLevel(id=$id, level=${level.value}) failed, falling back to setTorchMode", err)
+                    }
+                } else {
+                    Result.failure(UnsupportedOperationException("Use setTorchMode"))
+                }
+                if (strengthResult.isSuccess) {
+                    strengthResult
+                } else {
+                    runCatching { m.setTorchMode(id, true) }
+                }
+            } else {
+                runCatching { m.setTorchMode(id, false) }
+            }
+
+            if (result.isSuccess) {
+                cameraId = id
+                available = true
+                flashError.value = null
+                on.value = enabled
+                return
+            } else {
+                val ex = result.exceptionOrNull()
+                if (ex is CameraAccessException) {
+                    lastAccessReason = ex.reason
+                    Log.w(TAG, "setFlash($enabled) failed on camera $id (reason=${ex.reason})", ex)
+                } else {
+                    Log.w(TAG, "setFlash($enabled) failed on camera $id", ex)
+                }
+            }
+        }
+
+        on.value = false
+        flashError.value = when (lastAccessReason) {
+            CameraAccessException.CAMERA_IN_USE,
+            CameraAccessException.MAX_CAMERAS_IN_USE -> "CAMERA IN USE"
+            CameraAccessException.CAMERA_DISABLED -> "CAMERA DISABLED"
+            else -> "FLASH BUSY"
         }
     }
 
@@ -156,7 +266,7 @@ object Torch {
     /** Pulse the currently selected output (used for stop/reset). */
     fun pulseOutput(enabled: Boolean) {
         if (!enabled) {
-            if (on.value) setFlash(false)
+            setFlash(false)
             if (glyphOn.value) setGlyph(false) else GlyphBridge.off()
         } else {
             apply(true)
@@ -238,11 +348,15 @@ object Torch {
     }
 
     fun set(enabled: Boolean) {
+        ensureInitialized()
         stopSos()
         apply(enabled)
     }
 
-    fun toggle() = set(!isOutputLit())
+    fun toggle() {
+        ensureInitialized()
+        set(!isOutputLit())
+    }
 
     fun setLevel(l: Int) {
         level.value = l.coerceIn(1, maxLevel)
@@ -257,9 +371,13 @@ object Torch {
      * exact over long repeats, and keeps going with the screen off thanks to [SignalService].
      */
     fun play(name: String, steps: List<Step>, repeat: Boolean) {
+        ensureInitialized()
         stopSignal()
         if (steps.isEmpty()) return
-        if (output.value == LightOutput.FLASH && cameraId == null) return
+        if (output.value == LightOutput.FLASH && cameraId == null) {
+            flashError.value = "NO FLASH"
+            return
+        }
         signal.value = name
         position.value = -1
         sos.value = true

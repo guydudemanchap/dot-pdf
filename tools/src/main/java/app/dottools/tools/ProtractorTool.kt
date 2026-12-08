@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -185,6 +186,16 @@ fun ProtractorTool(env: ToolEnv) {
                 NeedsPermission("CAMERA", env, arrayOf(Manifest.permission.CAMERA))
                 return
             }
+            var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+            val activeRef = remember { booleanArrayOf(true) }
+            DisposableEffect(Unit) {
+                activeRef[0] = true
+                onDispose {
+                    activeRef[0] = false
+                    runCatching { cameraProvider?.unbindAll() }
+                    cameraProvider = null
+                }
+            }
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -200,6 +211,11 @@ fun ProtractorTool(env: ToolEnv) {
                             future.addListener({
                                 runCatching {
                                     val provider = future.get()
+                                    if (!activeRef[0]) {
+                                        provider.unbindAll()
+                                        return@addListener
+                                    }
+                                    cameraProvider = provider
                                     val preview = Preview.Builder().build().also { it.surfaceProvider = surfaceProvider }
                                     provider.unbindAll()
                                     provider.bindToLifecycle(lifecycle, CameraSelector.DEFAULT_BACK_CAMERA, preview)

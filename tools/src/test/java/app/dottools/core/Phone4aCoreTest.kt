@@ -5,6 +5,7 @@ import app.dottools.data.QuickSlot
 import app.dottools.data.ToolId
 import app.dottools.engine.SignalAudio
 import app.dottools.tools.ChromaSample
+import app.dottools.tools.FluxGrid
 import app.dottools.tools.PowerTelemetry
 import app.dottools.tools.ProtractorMath
 import org.junit.Assert.assertEquals
@@ -108,6 +109,28 @@ class Phone4aCoreTest {
             if (abs(s) > maxAbs) maxAbs = abs(s)
         }
         assertTrue("Expected high RMS saturation peak > 0.85, got $maxAbs", maxAbs > 0.85)
+    }
+
+    @Test
+    fun fluxGridPaintsMovesAndResets() {
+        val grid = FluxGrid(cols = 24, rows = 24)
+        assertEquals(0.5f, grid.cx, 0.001f)
+        assertEquals(0.5f, grid.cy, 0.001f)
+
+        val heat = grid.paint(deltaUt = 95f, acVariance = 10f)
+        assertTrue("Expected high heat > 0.8, got $heat", heat > 0.8f)
+        assertTrue("Center cluster should be energized", grid.cells.max() > 0.5f)
+        assertTrue("AC layer should be energized", grid.acCells.max() > 0.5f)
+
+        // Sweep right and up using linear accel + gyro
+        repeat(20) { grid.stepMotion(ax = 2.0f, ay = 0.8f, gx = -0.3f, gy = -0.8f, dtSec = 0.02f) }
+        assertTrue("Cursor should move right of center, got ${grid.cx}", grid.cx > 0.55f)
+        assertTrue("Cursor stays clamped inside [0.04, 0.96]", grid.cx in 0.04f..0.96f && grid.cy in 0.04f..0.96f)
+
+        grid.reset()
+        assertEquals(0.5f, grid.cx, 0.001f)
+        assertEquals(0.5f, grid.cy, 0.001f)
+        assertEquals(0f, grid.cells.max(), 0.0001f)
     }
 }
 

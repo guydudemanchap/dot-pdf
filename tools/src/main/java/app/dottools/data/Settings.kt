@@ -37,12 +37,13 @@ enum class ToolId(val title: String) {
     TONE("Tone"),
     PROTRACTOR("Angle"),
     PING("Ping"),
+    FLUXMAP("Flux Map"),
     ;
 
     companion object {
         val defaultPanel = listOf(
             COMPASS, LEVEL, RULER, TORCH, TIMER, STOPWATCH, METRONOME, TUNER, CONVERTER,
-            GPS, LIGHT, COUNTER, RPM, POWER, LOUPE, SPECTRUM, WEATHER, CHROMA, TONE, PROTRACTOR, PING,
+            GPS, LIGHT, COUNTER, RPM, POWER, LOUPE, SPECTRUM, WEATHER, CHROMA, FLUXMAP, TONE, PROTRACTOR, PING,
         )
 
         /** Added in the second round; existing panels get them appended once. */

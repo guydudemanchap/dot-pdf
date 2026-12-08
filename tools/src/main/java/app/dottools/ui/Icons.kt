@@ -89,6 +89,11 @@ object Icons {
     val Protractor = line("protractor", "M4 18h16M4 18a8 8 0 0 1 16 0M12 18l5-5M12 18h0.01")
     val Ping = line("ping", "M4 17a10 10 0 0 1 16 0M7.5 14.5a6 6 0 0 1 9 0M12 18h0.01", width = 2f)
     val Edit = line("edit", "M4 20h4l11-11-4-4L4 16v4zM13.5 6.5l4 4")
+    val FluxMap = line(
+        "fluxmap",
+        "M5 5h0.01M10 5h0.01M15 5h0.01M19 5h0.01M5 10h0.01M10 10h0.01M15 10h0.01M19 10h0.01M5 15h0.01M10 15h0.01M15 15h0.01M19 15h0.01M5 19h0.01M10 19h0.01M15 19h0.01M19 19h0.01",
+        width = 2.6f,
+    )
 
     fun of(id: ToolId): ImageVector = when (id) {
         ToolId.COMPASS -> Compass
@@ -118,6 +123,7 @@ object Icons {
         ToolId.TONE -> Tone
         ToolId.PROTRACTOR -> Protractor
         ToolId.PING -> Ping
+        ToolId.FLUXMAP -> FluxMap
     }
 
     fun ofSlot(slot: app.dottools.data.QuickSlot): ImageVector = when (slot) {

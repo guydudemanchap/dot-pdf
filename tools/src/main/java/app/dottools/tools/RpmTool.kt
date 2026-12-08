@@ -119,6 +119,13 @@ fun RpmTool(env: ToolEnv) {
         }
     }
 
+    DisposableEffect(Unit) {
+        onDispose {
+            Torch.strobePulse(false, true)
+            GlyphBridge.off()
+        }
+    }
+
     Column(
         Modifier
             .fillMaxSize()

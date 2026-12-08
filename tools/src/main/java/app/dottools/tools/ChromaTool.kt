@@ -151,8 +151,17 @@ fun ChromaTool(env: ToolEnv) {
     }
 
     val analyzerExecutor = remember { Executors.newSingleThreadExecutor() }
+    var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    val activeRef = remember { booleanArrayOf(true) }
     DisposableEffect(Unit) {
-        onDispose { analyzerExecutor.shutdown() }
+        activeRef[0] = true
+        onDispose {
+            activeRef[0] = false
+            runCatching { cameraProvider?.unbindAll() }
+            cameraProvider = null
+            GlyphBridge.off()
+            analyzerExecutor.shutdown()
+        }
     }
 
     val (h, s, l) = sample.hsl
@@ -181,6 +190,11 @@ fun ChromaTool(env: ToolEnv) {
                         future.addListener({
                             runCatching {
                                 val provider = future.get()
+                                if (!activeRef[0]) {
+                                    provider.unbindAll()
+                                    return@addListener
+                                }
+                                cameraProvider = provider
                                 val preview = Preview.Builder().build().also { it.surfaceProvider = surfaceProvider }
                                 val analysis = ImageAnalysis.Builder()
                                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)

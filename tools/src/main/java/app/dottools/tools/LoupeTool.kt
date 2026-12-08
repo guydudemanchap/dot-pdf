@@ -85,7 +85,9 @@ fun LoupeTool(env: ToolEnv) {
     var torchOn by remember { mutableStateOf(false) }
     var frozen by remember { mutableStateOf<Bitmap?>(null) }
     var camera by remember { mutableStateOf<Camera?>(null) }
+    var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
+    val activeRef = remember { booleanArrayOf(true) }
 
     LaunchedEffect(camera, zoom) {
         val c = camera ?: return@LaunchedEffect
@@ -99,8 +101,13 @@ fun LoupeTool(env: ToolEnv) {
     }
 
     DisposableEffect(Unit) {
+        activeRef[0] = true
         onDispose {
+            activeRef[0] = false
             runCatching { camera?.cameraControl?.enableTorch(false) }
+            runCatching { cameraProvider?.unbindAll() }
+            camera = null
+            cameraProvider = null
         }
     }
 
@@ -156,6 +163,11 @@ fun LoupeTool(env: ToolEnv) {
                             future.addListener({
                                 runCatching {
                                     val provider = future.get()
+                                    if (!activeRef[0]) {
+                                        provider.unbindAll()
+                                        return@addListener
+                                    }
+                                    cameraProvider = provider
                                     val preview = Preview.Builder().build().also {
                                         it.surfaceProvider = surfaceProvider
                                     }
