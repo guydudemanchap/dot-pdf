@@ -38,12 +38,13 @@ enum class ToolId(val title: String) {
     PROTRACTOR("Angle"),
     PING("Ping"),
     FLUXMAP("Flux Map"),
+    SPEED("Speed"),
     ;
 
     companion object {
         val defaultPanel = listOf(
             COMPASS, LEVEL, RULER, TORCH, TIMER, STOPWATCH, METRONOME, TUNER, CONVERTER,
-            GPS, LIGHT, COUNTER, RPM, POWER, LOUPE, SPECTRUM, WEATHER, CHROMA, FLUXMAP, TONE, PROTRACTOR, PING,
+            GPS, LIGHT, COUNTER, RPM, POWER, LOUPE, SPECTRUM, WEATHER, CHROMA, FLUXMAP, SPEED, TONE, PROTRACTOR, PING,
         )
 
         /** Added in the second round; existing panels get them appended once. */
@@ -156,6 +157,8 @@ data class PanelConfig(
     val showTelemetry: Boolean = true,
     val showGlyphStrip: Boolean = true,
     val showActionRow: Boolean = true,
+    /** When true, Settings -> Shelf layout prevents accidental layout edits. */
+    val layoutLocked: Boolean = false,
 )
 
 data class Place(val name: String, val lat: Double, val lon: Double, val time: Long)
@@ -230,6 +233,7 @@ object Settings {
         val showTelemetry = p.getBoolean("p.showTelemetry", d.showTelemetry)
         val showGlyphStrip = p.getBoolean("p.showGlyphStrip", d.showGlyphStrip)
         val showActionRow = p.getBoolean("p.showActionRow", d.showActionRow)
+        val layoutLocked = p.getBoolean("p.layoutLocked", d.layoutLocked)
         panel.value = PanelConfig(
             enabled = p.getBoolean("p.enabled", d.enabled),
             side = enumOr(p.getString("p.side", null), d.side),
@@ -250,6 +254,7 @@ object Settings {
             showTelemetry = showTelemetry,
             showGlyphStrip = showGlyphStrip,
             showActionRow = showActionRow,
+            layoutLocked = layoutLocked,
         )
         if (version < 3) {
             p.edit()
@@ -261,6 +266,7 @@ object Settings {
                 .putBoolean("p.showTelemetry", showTelemetry)
                 .putBoolean("p.showGlyphStrip", showGlyphStrip)
                 .putBoolean("p.showActionRow", showActionRow)
+                .putBoolean("p.layoutLocked", layoutLocked)
                 .apply()
         }
         counter.value = p.getInt("counter", 0)
@@ -333,6 +339,7 @@ object Settings {
             putBoolean("p.showTelemetry", c.showTelemetry)
             putBoolean("p.showGlyphStrip", c.showGlyphStrip)
             putBoolean("p.showActionRow", c.showActionRow)
+            putBoolean("p.layoutLocked", c.layoutLocked)
         }
     }
 

@@ -79,23 +79,37 @@ fun SpectrumTool(env: ToolEnv) {
             AudioFormat.ENCODING_PCM_16BIT,
         ).coerceAtLeast(SpectrumFft.SIZE * 2)
 
-        val recorder = runCatching {
-            AudioRecord(
-                MediaRecorder.AudioSource.UNPROCESSED,
-                sampleRate,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                minBuf * 2,
-            ).takeIf { it.state == AudioRecord.STATE_INITIALIZED }
-        }.getOrNull() ?: runCatching {
-            AudioRecord(
-                MediaRecorder.AudioSource.MIC,
-                sampleRate,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                minBuf * 2,
-            ).takeIf { it.state == AudioRecord.STATE_INITIALIZED }
-        }.getOrNull()
+        val recorder = run {
+            val first = runCatching {
+                AudioRecord(
+                    MediaRecorder.AudioSource.UNPROCESSED,
+                    sampleRate,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    minBuf * 2,
+                )
+            }.getOrNull()
+            if (first != null && first.state == AudioRecord.STATE_INITIALIZED) {
+                first
+            } else {
+                runCatching { first?.release() }
+                val fallback = runCatching {
+                    AudioRecord(
+                        MediaRecorder.AudioSource.MIC,
+                        sampleRate,
+                        AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT,
+                        minBuf * 2,
+                    )
+                }.getOrNull()
+                if (fallback != null && fallback.state == AudioRecord.STATE_INITIALIZED) {
+                    fallback
+                } else {
+                    runCatching { fallback?.release() }
+                    null
+                }
+            }
+        }
 
         var alive = true
         val thread = recorder?.let { rec ->
@@ -139,6 +153,7 @@ fun SpectrumTool(env: ToolEnv) {
 
         onDispose {
             alive = false
+            runCatching { recorder?.stop() }
             runCatching { thread?.join(150) }
         }
     }

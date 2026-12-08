@@ -76,8 +76,9 @@ fun GpsTool(env: ToolEnv) {
     var fixPulse by remember { mutableIntStateOf(0) }
     var hadFix by remember { mutableStateOf(false) }
 
-    LaunchedEffect(loc != null) {
-        if (loc != null && !hadFix) {
+    val has3dFix = loc?.let { it.hasAltitude() && it.accuracy <= 25f } == true
+    LaunchedEffect(has3dFix) {
+        if (has3dFix && !hadFix) {
             hadFix = true
             fixPulse++
             Haptics.play(view, Touch.CONFIRM)

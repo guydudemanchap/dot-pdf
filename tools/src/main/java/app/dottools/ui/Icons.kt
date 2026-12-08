@@ -94,6 +94,7 @@ object Icons {
         "M5 5h0.01M10 5h0.01M15 5h0.01M19 5h0.01M5 10h0.01M10 10h0.01M15 10h0.01M19 10h0.01M5 15h0.01M10 15h0.01M15 15h0.01M19 15h0.01M5 19h0.01M10 19h0.01M15 19h0.01M19 19h0.01",
         width = 2.6f,
     )
+    val Speed = line("speed", "M4.5 16.5a8.5 8.5 0 1 1 15 0M12 15l4.2-4.2M12 15h0.01", width = 1.9f)
 
     fun of(id: ToolId): ImageVector = when (id) {
         ToolId.COMPASS -> Compass
@@ -124,6 +125,7 @@ object Icons {
         ToolId.PROTRACTOR -> Protractor
         ToolId.PING -> Ping
         ToolId.FLUXMAP -> FluxMap
+        ToolId.SPEED -> Speed
     }
 
     fun ofSlot(slot: app.dottools.data.QuickSlot): ImageVector = when (slot) {

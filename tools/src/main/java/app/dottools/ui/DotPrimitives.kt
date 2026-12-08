@@ -269,37 +269,68 @@ fun DotMatrixGlyph(
 }
 
 /**
- * 120 Hz radial dot-ring lock shockwave emitted whenever [trigger] increments on physical lock events
- * (0.0° level, tuner pitch lock, GPS fix, RPM strobe lock, peak hold, swatch copy).
+ * Hyper-subtle focal micro-pulse emitted ONLY on physical convergence moments
+ * (dead-level 0.0°, ±2¢ pitch lock, exact cardinal/90° snap, first 3D GPS fix, 78% slide arm, 00:00 timer).
+ * Fixed tight radius 10.dp -> 20.dp, 8 crisp micro-dots (1.6.dp -> 0.7.dp), 170 ms fast-out, peak alpha 0.58f.
  */
 @Composable
 fun DotLockShockwave(
     trigger: Int,
     modifier: Modifier = Modifier,
     color: Color = LocalPalette.current.accent,
-    dots: Int = 24,
+    dots: Int = 8,
 ) {
     val progress = remember { Animatable(1f) }
     LaunchedEffect(trigger) {
         if (trigger > 0) {
             progress.snapTo(0f)
-            progress.animateTo(1f, tween(durationMillis = 420))
+            progress.animateTo(
+                1f,
+                tween(durationMillis = 170, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+            )
         }
     }
     val t = progress.value
     if (t >= 0.999f) return
-    Canvas(modifier.fillMaxSize()) {
+    Canvas(modifier) {
         val c = center
-        val maxR = min(size.width, size.height) * 0.48f
-        val r = maxR * (0.28f + 0.72f * t)
-        val alpha = (1f - t).coerceIn(0f, 1f)
-        val dotR = (3.4f - 2.0f * t).dp.toPx().coerceAtLeast(1f)
+        val startR = 10.dp.toPx()
+        val endR = 20.dp.toPx()
+        val r = startR + (endR - startR) * t
+        val alpha = ((1f - t) * 0.58f).coerceIn(0f, 0.58f)
+        val dotR = (1.6f - 0.9f * t).dp.toPx().coerceAtLeast(0.7f)
         for (i in 0 until dots) {
             val ang = (i.toDouble() / dots) * (2.0 * PI)
             val pt = Offset(c.x + (cos(ang) * r).toFloat(), c.y + (sin(ang) * r).toFloat())
-            drawCircle(color.copy(alpha = alpha * 0.85f), dotR, pt)
+            drawCircle(color.copy(alpha = alpha), dotR, pt)
         }
     }
+}
+
+/**
+ * Debounced physical-convergence trigger counter: only increments when [converged] enters true
+ * after spending at least [rearmMs] (default 350 ms) out of state.
+ */
+@Composable
+fun rememberDebouncedPulse(converged: Boolean, rearmMs: Long = 350L): Int {
+    val pulse = remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val armed = remember { booleanArrayOf(!converged) }
+    val leftAt = remember { longArrayOf(0L) }
+    LaunchedEffect(converged) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (!converged) {
+            if (leftAt[0] == 0L) leftAt[0] = now
+            kotlinx.coroutines.delay(rearmMs)
+            armed[0] = true
+        } else {
+            if (armed[0] && (leftAt[0] == 0L || now - leftAt[0] >= rearmMs)) {
+                pulse.intValue++
+                armed[0] = false
+            }
+            leftAt[0] = 0L
+        }
+    }
+    return pulse.intValue
 }
 
 /**

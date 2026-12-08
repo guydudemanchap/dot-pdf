@@ -540,6 +540,7 @@ private fun SlideTrigger(
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val knob = remember { Animatable(if (active) 1f else 0f) }
+    var armPulse by remember { mutableIntStateOf(0) }
     val curActive by rememberUpdatedState(active)
     val curOnActivate by rememberUpdatedState(onActivate)
     val curOnStop by rememberUpdatedState(onStop)
@@ -607,6 +608,7 @@ private fun SlideTrigger(
                     }
                     if (at >= threshold) {
                         fired = true
+                        armPulse++
                         Haptics.play(view, Touch.CONFIRM)
                         curOnActivate()
                         scope.launch {
@@ -653,6 +655,7 @@ private fun SlideTrigger(
                 .border(1.dp, if (active) p.accent else p.line, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
+            app.dottools.ui.DotLockShockwave(trigger = armPulse, modifier = Modifier.matchParentSize(), color = p.onAccent)
             Text(
                 knobLabel,
                 style = numStyle(if (knobLabel.length > 3) 12.sp else 14.sp, if (active || knob.value >= threshold) p.onAccent else p.fg),

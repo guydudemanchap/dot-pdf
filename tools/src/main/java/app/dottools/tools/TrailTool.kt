@@ -145,6 +145,16 @@ fun TrailTool(env: ToolEnv) {
         else -> "GPS ±${here.accuracy.roundToInt()} M"
     }
 
+    val has3dFix = here?.let { it.hasAltitude() && it.accuracy <= 25f } == true
+    var had3dFix by remember { mutableStateOf(false) }
+    var fixPulse by remember { mutableIntStateOf(0) }
+    LaunchedEffect(has3dFix) {
+        if (has3dFix && !had3dFix) {
+            had3dFix = true
+            fixPulse++
+        }
+    }
+
     if (env.compact) {
         Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Label(if (back != null) "BACK TO START" else "TRAIL")
@@ -180,6 +190,7 @@ fun TrailTool(env: ToolEnv) {
                 .border(1.dp, p.line, Corner),
         ) {
             TrailPlot(line, you, facing, spots, Modifier.fillMaxSize())
+            app.dottools.ui.DotLockShockwave(trigger = fixPulse, modifier = Modifier.matchParentSize(), color = p.accent)
             Label(note ?: status, Modifier.align(Alignment.TopStart).padding(12.dp), color = if (note != null || state.recording) p.accent else p.muted)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {

@@ -232,7 +232,6 @@ fun ChromaTool(env: ToolEnv) {
                 }
                 drawCircle(sample.color, 5.dp.toPx(), Offset(cx, cy))
             }
-            DotLockShockwave(trigger = copyPulse, modifier = Modifier.fillMaxSize(), color = p.accent)
         }
 
         // Giant Swatch + #HEX + Hue DotRing

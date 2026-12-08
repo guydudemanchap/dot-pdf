@@ -10,13 +10,9 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -38,7 +34,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -78,7 +73,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
@@ -110,14 +104,11 @@ import app.dottools.tools.ToolContent
 import app.dottools.tools.ToolEnv
 import app.dottools.tools.WeatherCache
 import app.dottools.ui.DotButton
-import app.dottools.ui.DotLockShockwave
 import app.dottools.ui.DotToolsTheme
-import app.dottools.ui.Hairline
 import app.dottools.ui.Haptics
 import app.dottools.ui.Icons
 import app.dottools.ui.Label
 import app.dottools.ui.LocalPalette
-import app.dottools.ui.SmallCorner
 import app.dottools.ui.Touch
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -143,6 +134,7 @@ interface PanelActions {
     fun panelRelease(velocityOutward: Float)
     fun close()
     fun setShelfMode(mode: ShelfMode)
+    fun peekMiniTool(tool: ToolId, from: ShelfMode)
     fun pick(tool: ToolId)
     fun toggleSwitcher()
     fun openTool(tool: ToolId)
@@ -151,7 +143,12 @@ interface PanelActions {
     fun leave()
 }
 
-private val Pill = RoundedCornerShape(21.dp)
+private val ShelfSurface = Color(0xFF000000)
+private val ShelfTileBg = Color(0xFF121215)
+private val ShelfBorder = Color(0xFF1E1E22)
+private val ShelfInk = Color(0xFFF0F0F2)
+private val ShelfMuted = Color(0xFF7A7A82)
+private val Pill = RoundedCornerShape(18.dp)
 private val CompactPillShape = RoundedCornerShape(30.dp)
 
 @Composable
@@ -291,12 +288,12 @@ fun HandleUi(state: PanelState, actions: PanelActions) {
 }
 
 /**
- * Tasteful Two-State Nothing Side Edge Shelf with In-Place Customization.
+ * Refined Edge Shelf: Compact Pill <-> Compact Mini-Tool Card <-> Expanded Drawer.
+ * All customization lives in Settings -> Edge Shelf (`PanelSettingsScreen`).
  */
 @Composable
 fun PanelUi(state: PanelState, actions: PanelActions) {
     DotToolsTheme {
-        val p = LocalPalette.current
         val cfg by Settings.panel.collectAsState()
         val density = LocalDensity.current
         val right = cfg.side == Side.RIGHT
@@ -359,40 +356,37 @@ fun PanelUi(state: PanelState, actions: PanelActions) {
             val bottomGap = safeBottom + 8.dp
 
             val isCompact = state.shelfMode == ShelfMode.COMPACT
-            val compactPicking = isCompact && state.editMode && state.editingSlotIndex != null
             val targetW = when {
-                compactPicking -> minOf(248.dp, maxWidth - 20.dp)
                 isCompact -> 62.dp
-                else -> minOf(cfg.width.dp, maxWidth - 20.dp).coerceAtLeast(220.dp)
+                else -> minOf(cfg.width.dp, maxWidth - 20.dp).coerceAtLeast(244.dp)
             }
-            val compactSlotsH = (cfg.quickSlots.size.coerceIn(2, 5) * 54 + if (state.editMode) 96 else 56).dp
+            val compactSlotsH = (cfg.quickSlots.size.coerceIn(2, 5) * 54 + 54).dp
             val targetH = when {
-                compactPicking -> minOf(350.dp, maxHeight - topGap - bottomGap)
                 isCompact -> minOf(compactSlotsH, maxHeight - topGap - bottomGap)
                 tall -> maxHeight
-                else -> minOf(maxOf(cfg.height.dp, 400.dp), maxHeight - topGap - bottomGap).coerceAtLeast(240.dp)
+                else -> minOf(maxOf(cfg.height.dp, 388.dp), maxHeight - topGap - bottomGap).coerceAtLeast(260.dp)
             }
             val normalY = clampDp(maxHeight * cfg.handleY - targetH / 2, topGap, maxHeight - bottomGap - targetH)
 
-            val grow = spring<Dp>(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow)
-            val settle = spring<Dp>(dampingRatio = 1f, stiffness = 420f)
+            val grow = spring<Dp>(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow)
+            val settle = spring<Dp>(dampingRatio = 1f, stiffness = 440f)
             val w by animateDpAsState(targetW, grow, label = "w")
             val h by animateDpAsState(targetH, grow, label = "h")
             val y by animateDpAsState(if (tall) 0.dp else normalY, grow, label = "y")
             val margin by animateDpAsState(if (tall) 0.dp else 10.dp, settle, label = "margin")
-            val edgeCornerRaw by animateDpAsState(if (tall) 0.dp else if (isCompact && !compactPicking) 30.dp else 26.dp, settle, label = "corner")
+            val edgeCornerRaw by animateDpAsState(if (tall) 0.dp else if (isCompact) 30.dp else 22.dp, settle, label = "corner")
             val padTopRaw by animateDpAsState(if (tall) safeTop else 0.dp, settle, label = "padTop")
             val padBottomRaw by animateDpAsState(if (tall) safeBottom else 0.dp, settle, label = "padBottom")
             val edgeCorner = edgeCornerRaw.coerceAtLeast(0.dp)
             val padTop = padTopRaw.coerceAtLeast(0.dp)
             val padBottom = padBottomRaw.coerceAtLeast(0.dp)
 
-            val shape = if (isCompact && !compactPicking) {
+            val shape = if (isCompact) {
                 CompactPillShape
             } else if (right) {
-                RoundedCornerShape(topStart = 26.dp, bottomStart = 26.dp, topEnd = edgeCorner, bottomEnd = edgeCorner)
+                RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp, topEnd = edgeCorner, bottomEnd = edgeCorner)
             } else {
-                RoundedCornerShape(topStart = edgeCorner, bottomStart = edgeCorner, topEnd = 26.dp, bottomEnd = 26.dp)
+                RoundedCornerShape(topStart = edgeCorner, bottomStart = edgeCorner, topEnd = 22.dp, bottomEnd = 22.dp)
             }
             val x = if (right) maxWidth - w - margin else margin
             val shift = with(density) { (w + 16.dp).toPx() } * (if (right) 1f else -1f)
@@ -400,7 +394,7 @@ fun PanelUi(state: PanelState, actions: PanelActions) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = state.progress.floatValue.coerceIn(0f, 1f) * if (isCompact && !compactPicking) 0.24f else 0.48f }
+                    .graphicsLayer { alpha = state.progress.floatValue.coerceIn(0f, 1f) * if (isCompact) 0.22f else 0.44f }
                     .background(Color.Black),
             )
 
@@ -420,42 +414,33 @@ fun PanelUi(state: PanelState, actions: PanelActions) {
                         transformOrigin = TransformOrigin(if (right) 1f else 0f, 0.5f)
                     }
                     .clip(shape)
-                    .background(if (isCompact && !compactPicking) Color.Black else p.bg)
-                    .border(1.dp, if (state.editMode) p.accent.copy(alpha = 0.6f) else p.line.copy(alpha = 0.7f), shape)
+                    .background(ShelfSurface)
+                    .border(1.dp, ShelfBorder, shape)
                     .padding(top = padTop, bottom = padBottom),
             ) {
                 AnimatedContent(
                     targetState = state.shelfMode,
-                    transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(100)) },
+                    transitionSpec = {
+                        (fadeIn(tween(150)) + scaleIn(tween(170), initialScale = 0.96f)) togetherWith
+                            (fadeOut(tween(100)) + scaleOut(tween(100), targetScale = 0.97f))
+                    },
                     label = "shelfMode",
                 ) { mode ->
                     when (mode) {
                         ShelfMode.COMPACT -> CompactShelfPill(state, cfg, actions)
-                        ShelfMode.EXPANDED -> ExpandedShelfDrawer(state, cfg, actions)
+                        ShelfMode.EXPANDED -> ExpandedShelfDrawer(cfg, actions)
                         ShelfMode.TOOL -> ToolShelfView(state, cfg.tools, cfg.tall, right, actions)
                     }
                 }
-                DotLockShockwave(trigger = state.editSavedPulse, modifier = Modifier.fillMaxSize(), color = p.accent)
             }
         }
     }
 }
 
-@Composable
-private fun rememberEditPulseAlpha(active: Boolean): Float {
-    if (!active) return 0f
-    val inf = rememberInfiniteTransition(label = "editPulse")
-    val a by inf.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(580), RepeatMode.Reverse),
-        label = "pulseAlpha",
-    )
-    return a
-}
-
 /**
- * State 1: Configurable 2..5 slot floating #000000 pill with long-press inline Edit Mode.
+ * State 1: Slim floating #000000 quick pill.
+ * Tap runs primary quick action (instant Torch toggle, Scan, Buzzer, Glyph, or opens tool).
+ * Long-press any tool slot opens its Compact Mini-Tool Card right on the edge.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -466,7 +451,6 @@ private fun CompactShelfPill(state: PanelState, cfg: PanelConfig, actions: Panel
     val glyphOn by Torch.glyphOn.collectAsState()
     val lit = torchOn || glyphOn
     val audioMode by SignalAudio.activeMode.collectAsState()
-    val pulseAlpha = rememberEditPulseAlpha(state.editMode)
 
     val scanMiss = remember { Animatable(0f) }
     LaunchedEffect(state.scanMissPulse) {
@@ -476,42 +460,12 @@ private fun CompactShelfPill(state: PanelState, cfg: PanelConfig, actions: Panel
         }
     }
 
-    // Inline icon-only replacement picker when editing a compact slot
-    val pickingIdx = state.editingSlotIndex
-    if (state.editMode && pickingIdx != null) {
-        SlotIconPicker(
-            choices = QuickSlot.allChoices,
-            selected = cfg.quickSlots.getOrNull(pickingIdx),
-            canRemove = cfg.quickSlots.size > 2,
-            onPick = { chosen ->
-                Haptics.play(view, Touch.DETENT)
-                Settings.updatePanel { c ->
-                    val next = c.quickSlots.toMutableList()
-                    if (pickingIdx in next.indices) next[pickingIdx] = chosen
-                    c.copy(quickSlots = next)
-                }
-                state.editingSlotIndex = null
-            },
-            onRemove = {
-                Haptics.play(view, Touch.TICK)
-                Settings.updatePanel { c ->
-                    val next = c.quickSlots.toMutableList()
-                    if (pickingIdx in next.indices && next.size > 2) next.removeAt(pickingIdx)
-                    c.copy(quickSlots = next)
-                }
-                state.editingSlotIndex = null
-            },
-            onCancel = { state.editingSlotIndex = null },
-        )
-        return
-    }
-
     Column(
         Modifier.fillMaxSize().padding(vertical = 8.dp),
         verticalArrangement = Arrangement.SpaceBetween,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        cfg.quickSlots.forEachIndexed { idx, slot ->
+        cfg.quickSlots.forEach { slot ->
             val isActive = when (slot) {
                 is QuickSlot.Tool -> when (slot.id) {
                     ToolId.TORCH -> lit
@@ -525,128 +479,40 @@ private fun CompactShelfPill(state: PanelState, cfg: PanelConfig, actions: Panel
                 }
             }
 
-            if (slot is QuickSlot.Tool && slot.id == ToolId.WHISTLE && !state.editMode) {
-                // Dedicated Whistle: hold-to-blast, quick tap opens Whistle, long-press in edit mode swaps
-                Box(
-                    Modifier
-                        .size(46.dp)
-                        .clip(CircleShape)
-                        .background(if (isActive) p.accent else Color(0xFF141416))
-                        .pointerInput(Unit) {
-                            awaitEachGesture {
-                                val down = awaitFirstDown()
-                                down.consume()
-                                val start = SystemClock.uptimeMillis()
-                                Haptics.play(view, Touch.PRESS)
-                                SignalAudio.startWhistle(SignalAudio.Mode.RESCUE)
-                                waitForUpOrCancellation()
-                                SignalAudio.stop()
-                                if (SystemClock.uptimeMillis() - start < 240L) {
-                                    actions.pick(ToolId.WHISTLE)
-                                }
-                            }
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Whistle, "Whistle", tint = if (isActive) Color.White else Color(0xFFF0F0F2), modifier = Modifier.size(20.dp))
-                }
-            } else {
-                Box(
-                    Modifier
-                        .size(46.dp)
-                        .clip(CircleShape)
-                        .background(if (isActive) p.accent else Color(0xFF141416))
-                        .combinedClickable(
-                            onLongClick = {
-                                Haptics.play(view, Touch.PRESS)
-                                state.editMode = true
-                                state.editingSlotIndex = idx
-                            },
-                            onClick = {
-                                if (state.editMode) {
-                                    Haptics.play(view, Touch.TICK)
-                                    state.editingSlotIndex = idx
-                                } else {
-                                    triggerQuickSlot(slot, view, actions)
-                                }
-                            },
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.ofSlot(slot),
-                        slot.title,
-                        tint = if (isActive) Color.White else Color(0xFFF0F0F2),
-                        modifier = Modifier.size(20.dp),
-                    )
-                    if (state.editMode) {
-                        Box(
-                            Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(5.dp)
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(p.accent.copy(alpha = pulseAlpha)),
-                        )
-                    }
-                }
-            }
-        }
-
-        if (state.editMode) {
-            // Minimal + / - / Save Check dots
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (cfg.quickSlots.size < 5) {
-                    MiniCircleDot(Icons.Plus, Color(0xFF141416), Color(0xFFF0F0F2)) {
-                        Haptics.play(view, Touch.DETENT)
-                        val unused = QuickSlot.allChoices.firstOrNull { it !in cfg.quickSlots } ?: QuickSlot.Tool(ToolId.COMPASS)
-                        Settings.updatePanel { c -> c.copy(quickSlots = (c.quickSlots + unused).take(5)) }
-                    }
-                }
-                if (cfg.quickSlots.size > 2) {
-                    MiniCircleDot(Icons.Minus, Color(0xFF141416), Color(0xFFF0F0F2)) {
-                        Haptics.play(view, Touch.TICK)
-                        Settings.updatePanel { c -> c.copy(quickSlots = c.quickSlots.dropLast(1)) }
-                    }
-                }
-            }
             Box(
                 Modifier
-                    .size(34.dp)
+                    .size(46.dp)
                     .clip(CircleShape)
-                    .background(p.accent)
-                    .clickable {
-                        Haptics.play(view, Touch.CONFIRM)
-                        state.editMode = false
-                        state.editingSlotIndex = null
-                        state.editSavedPulse++
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Check, "Done", tint = Color.White, modifier = Modifier.size(16.dp))
-            }
-        } else {
-            // Tactile Nothing Red expand dot (long-press also enters Edit Mode)
-            Box(
-                Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
+                    .background(if (isActive) p.accent else ShelfTileBg)
                     .combinedClickable(
-                        onLongClick = {
-                            Haptics.play(view, Touch.PRESS)
-                            state.editMode = true
-                        },
-                        onClick = { actions.setShelfMode(ShelfMode.EXPANDED) },
+                        onClick = { triggerQuickSlotTap(slot, view, actions) },
+                        onLongClick = { triggerQuickSlotPeek(slot, actions) },
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                Box(Modifier.size(10.dp).clip(CircleShape).background(p.accent))
+                Icon(
+                    Icons.ofSlot(slot),
+                    slot.title,
+                    tint = if (isActive) Color.White else ShelfInk,
+                    modifier = Modifier.size(20.dp),
+                )
             }
+        }
+
+        // Tactile Nothing Red expand dot
+        Box(
+            Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .clickable { actions.setShelfMode(ShelfMode.EXPANDED) },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(Modifier.size(9.dp).clip(CircleShape).background(p.accent))
         }
     }
 }
 
-private fun triggerQuickSlot(slot: QuickSlot, view: android.view.View, actions: PanelActions) {
+private fun triggerQuickSlotTap(slot: QuickSlot, view: android.view.View, actions: PanelActions) {
     when (slot) {
         is QuickSlot.Tool -> when (slot.id) {
             ToolId.TORCH -> {
@@ -655,7 +521,7 @@ private fun triggerQuickSlot(slot: QuickSlot, view: android.view.View, actions: 
             }
             else -> {
                 Haptics.play(view, Touch.DETENT)
-                actions.pick(slot.id)
+                actions.openTool(slot.id)
             }
         }
         is QuickSlot.Action -> when (slot.action) {
@@ -673,100 +539,25 @@ private fun triggerQuickSlot(slot: QuickSlot, view: android.view.View, actions: 
     }
 }
 
-@Composable
-private fun MiniCircleDot(icon: ImageVector, bg: Color, fg: Color, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .size(24.dp)
-            .clip(CircleShape)
-            .background(bg)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, null, tint = fg, modifier = Modifier.size(13.dp))
-    }
-}
-
-/**
- * Icon-only dot grid for replacing a Compact QuickSlot in place (zero prose).
- */
-@Composable
-private fun SlotIconPicker(
-    choices: List<QuickSlot>,
-    selected: QuickSlot?,
-    canRemove: Boolean,
-    onPick: (QuickSlot) -> Unit,
-    onRemove: () -> Unit,
-    onCancel: () -> Unit,
-) {
-    val p = LocalPalette.current
-    Column(
-        Modifier.fillMaxSize().padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            if (canRemove) {
-                Box(
-                    Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(p.surface)
-                        .clickable(onClick = onRemove),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Minus, "Remove", tint = p.accent, modifier = Modifier.size(14.dp))
-                }
-            } else {
-                Spacer(Modifier.size(28.dp))
-            }
-            Box(
-                Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(p.accent)
-                    .clickable(onClick = onCancel),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Check, "Close", tint = Color.White, modifier = Modifier.size(14.dp))
-            }
-        }
-        Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            choices.chunked(4).forEach { row ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    row.forEach { slot ->
-                        val on = slot == selected
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .height(46.dp)
-                                .clip(CircleShape)
-                                .background(if (on) p.accent else p.surface)
-                                .clickable { onPick(slot) },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(Icons.ofSlot(slot), slot.title, tint = if (on) Color.White else p.fg, modifier = Modifier.size(19.dp))
-                        }
-                    }
-                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
-                }
-            }
+private fun triggerQuickSlotPeek(slot: QuickSlot, actions: PanelActions) {
+    when (slot) {
+        is QuickSlot.Tool -> actions.peekMiniTool(slot.id, ShelfMode.COMPACT)
+        is QuickSlot.Action -> when (slot.action) {
+            QuickAction.SCAN -> actions.launchDotPdfScan()
+            QuickAction.BUZZER, QuickAction.GLYPH -> actions.peekMiniTool(ToolId.TORCH, ShelfMode.COMPACT)
         }
     }
 }
 
 /**
- * State 2: Sleek Nothing hardware-module 2xN drawer with inline Edit Mode.
+ * State 2: Clean #000000 hardware drawer with symmetric breathing room.
+ * Tap any tool to open in Dot Tools; long-press any tool to open its Compact Mini-Tool Card.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ExpandedShelfDrawer(state: PanelState, cfg: PanelConfig, actions: PanelActions) {
+private fun ExpandedShelfDrawer(cfg: PanelConfig, actions: PanelActions) {
     val p = LocalPalette.current
     val context = LocalContext.current
     val view = LocalView.current
-    val pulseAlpha = rememberEditPulseAlpha(state.editMode)
 
     val zones by Torch.glyphZones.collectAsState()
     val glyphOn by Torch.glyphOn.collectAsState()
@@ -781,51 +572,14 @@ private fun ExpandedShelfDrawer(state: PanelState, cfg: PanelConfig, actions: Pa
     }
     val weather = remember { WeatherCache.load(context) }
 
-    // Inline icon-only picker when swapping a pinned tool slot in Expanded Edit Mode
-    val pickingToolIdx = state.editingSlotIndex
-    if (state.editMode && pickingToolIdx != null) {
-        ToolIconPicker(
-            selected = cfg.tools.getOrNull(pickingToolIdx),
-            canRemove = cfg.tools.size > 1,
-            onPick = { chosen ->
-                Haptics.play(view, Touch.DETENT)
-                Settings.updatePanel { c ->
-                    val next = c.tools.toMutableList()
-                    if (pickingToolIdx in next.indices) {
-                        val dup = next.indexOf(chosen)
-                        if (dup >= 0 && dup != pickingToolIdx) {
-                            next[dup] = next[pickingToolIdx]
-                        }
-                        next[pickingToolIdx] = chosen
-                    } else if (chosen !in next) {
-                        next.add(chosen)
-                    }
-                    c.copy(tools = next)
-                }
-                state.editingSlotIndex = null
-            },
-            onRemove = {
-                Haptics.play(view, Touch.TICK)
-                Settings.updatePanel { c ->
-                    val next = c.tools.toMutableList()
-                    if (pickingToolIdx in next.indices && next.size > 1) next.removeAt(pickingToolIdx)
-                    c.copy(tools = next)
-                }
-                state.editingSlotIndex = null
-            },
-            onCancel = { state.editingSlotIndex = null },
-        )
-        return
-    }
-
     Column(
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 10.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Header: Telemetry (if enabled) + Edit / Settings / Compact controls
+        // Minimal header: optional telemetry + subtle Settings gear dot + Collapse dot
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -834,90 +588,41 @@ private fun ExpandedShelfDrawer(state: PanelState, cfg: PanelConfig, actions: Pa
             if (cfg.showTelemetry) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val wText = powerW?.let { "${String.format(Locale.US, "%.1f", abs(it))}W" } ?: "—W"
-                    Label(wText, color = p.fg, size = 11.sp)
+                    Label(wText, color = ShelfInk, size = 11.sp)
                     Box(Modifier.size(4.dp).clip(CircleShape).background(p.accent))
                     val tText = weather?.let { "${it.tempC.roundToInt()}°C" } ?: "—°C"
-                    Label(tText, color = p.muted, size = 11.sp)
+                    Label(tText, color = ShelfMuted, size = 11.sp)
                 }
             } else {
                 Box(Modifier.size(6.dp).clip(CircleShape).background(p.accent))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (state.editMode) {
-                    Box(
-                        Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(p.accent)
-                            .clickable {
-                                Haptics.play(view, Touch.CONFIRM)
-                                state.editMode = false
-                                state.editingSlotIndex = null
-                                state.editSavedPulse++
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Check, "Save", tint = Color.White, modifier = Modifier.size(14.dp))
-                    }
-                } else {
-                    Box(
-                        Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(p.surface)
-                            .clickable {
-                                Haptics.play(view, Touch.PRESS)
-                                state.editMode = true
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Edit, "Edit shelf", tint = p.muted, modifier = Modifier.size(13.dp))
-                    }
-                    Box(
-                        Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(p.surface)
-                            .clickable { actions.openSettings() },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Settings, "Shelf settings", tint = p.muted, modifier = Modifier.size(14.dp))
-                    }
-                    Box(
-                        Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(p.surface)
-                            .clickable { actions.setShelfMode(ShelfMode.COMPACT) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Close, "Compact", tint = p.fg, modifier = Modifier.size(13.dp))
-                    }
+                Box(
+                    Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(ShelfTileBg)
+                        .clickable { actions.openSettings() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Settings, "Shelf settings", tint = ShelfMuted, modifier = Modifier.size(14.dp))
                 }
-            }
-        }
-
-        // 3 tiny live module pill-dots in Edit Mode (Telemetry / Glyph / Action Row)
-        if (state.editMode) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ModulePillDot("TEL", cfg.showTelemetry, Modifier.weight(1f)) {
-                    Haptics.play(view, Touch.DETENT)
-                    Settings.updatePanel { it.copy(showTelemetry = !it.showTelemetry) }
-                }
-                ModulePillDot("GLYPH", cfg.showGlyphStrip, Modifier.weight(1f)) {
-                    Haptics.play(view, Touch.DETENT)
-                    Settings.updatePanel { it.copy(showGlyphStrip = !it.showGlyphStrip) }
-                }
-                ModulePillDot("ACT", cfg.showActionRow, Modifier.weight(1f)) {
-                    Haptics.play(view, Touch.DETENT)
-                    Settings.updatePanel { it.copy(showActionRow = !it.showActionRow) }
+                Box(
+                    Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(ShelfTileBg)
+                        .clickable { actions.setShelfMode(ShelfMode.COMPACT) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Close, "Compact", tint = ShelfInk, modifier = Modifier.size(13.dp))
                 }
             }
         }
 
         // Optional A1–A6 Phone (4a) Glyph Bar strip
         if (cfg.showGlyphStrip) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 for (i in 0 until 6) {
                     val lit = glyphOn && zones.getOrElse(i) { false }
                     Box(
@@ -925,7 +630,7 @@ private fun ExpandedShelfDrawer(state: PanelState, cfg: PanelConfig, actions: Pa
                             .weight(1f)
                             .height(32.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(if (lit) p.fg else p.surface)
+                            .background(if (lit) ShelfInk else ShelfTileBg)
                             .clickable {
                                 Haptics.play(view, Touch.DETENT)
                                 if (Torch.output.value == LightOutput.FLASH) Torch.setOutput(LightOutput.GLYPH)
@@ -933,15 +638,15 @@ private fun ExpandedShelfDrawer(state: PanelState, cfg: PanelConfig, actions: Pa
                             },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Label("A${i + 1}", color = if (lit) p.bg else p.muted, size = 9.sp)
+                        Label("A${i + 1}", color = if (lit) ShelfSurface else ShelfMuted, size = 9.sp)
                     }
                 }
             }
         }
 
-        // Optional Instant 200 ms Emergency Buzzer + Scan row
+        // Optional Instant 200 ms Emergency Buzzer + Dot PDF Scan row
         if (cfg.showActionRow) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DotButton(
                     if (buzzerOn) "STOP" else "BUZZER",
                     Modifier.weight(1.25f),
@@ -957,72 +662,28 @@ private fun ExpandedShelfDrawer(state: PanelState, cfg: PanelConfig, actions: Pa
             }
         }
 
-        // 2xN Pinned Tools Grid (hardware module look, long-press enters Edit Mode)
-        cfg.tools.chunked(2).forEachIndexed { rowIdx, row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                row.forEachIndexed { colIdx, t ->
-                    val idx = rowIdx * 2 + colIdx
+        // Subtle divider before tool grid when modules are visible
+        if (cfg.showGlyphStrip || cfg.showActionRow) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(ShelfBorder))
+        }
+
+        // 2xN Pinned Tools Grid: tap opens tool; long-press opens compact Mini-Tool Card right on the edge
+        cfg.tools.chunked(2).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { t ->
                     ShelfToolTile(
                         tool = t,
-                        editing = state.editMode,
-                        pulseAlpha = pulseAlpha,
                         modifier = Modifier.weight(1f),
                         onClick = {
-                            if (state.editMode) {
-                                Haptics.play(view, Touch.TICK)
-                                state.editingSlotIndex = idx
-                            } else {
-                                actions.pick(t)
-                            }
+                            Haptics.play(view, Touch.DETENT)
+                            actions.openTool(t)
                         },
-                        onLongClick = {
-                            Haptics.play(view, Touch.PRESS)
-                            state.editMode = true
-                            state.editingSlotIndex = idx
-                        },
+                        onLongClick = { actions.peekMiniTool(t, ShelfMode.EXPANDED) },
                     )
                 }
                 if (row.size == 1) Spacer(Modifier.weight(1f))
             }
         }
-
-        // Add pinned tool dot in Edit Mode
-        if (state.editMode && cfg.tools.size < ToolId.entries.size) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(38.dp)
-                    .clip(CircleShape)
-                    .background(p.surface)
-                    .clickable {
-                        Haptics.play(view, Touch.DETENT)
-                        state.editingSlotIndex = cfg.tools.size
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Plus, "Add tool", tint = p.accent, modifier = Modifier.size(16.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun ModulePillDot(label: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val p = LocalPalette.current
-    Row(
-        modifier
-            .height(28.dp)
-            .clip(CircleShape)
-            .background(if (on) p.accent.copy(alpha = 0.18f) else p.surface)
-            .border(1.dp, if (on) p.accent else p.line, CircleShape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
-    ) {
-        Box(Modifier.size(5.dp).clip(CircleShape).background(if (on) p.accent else p.dim))
-        Spacer(Modifier.width(5.dp))
-        Label(label, color = if (on) p.fg else p.muted, size = 9.sp)
     }
 }
 
@@ -1030,107 +691,28 @@ private fun ModulePillDot(label: String, on: Boolean, modifier: Modifier, onClic
 @Composable
 private fun ShelfToolTile(
     tool: ToolId,
-    editing: Boolean,
-    pulseAlpha: Float,
     modifier: Modifier,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
-    val p = LocalPalette.current
-    Box(
+    Row(
         modifier
             .height(46.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(p.surface)
+            .background(ShelfTileBg)
             .combinedClickable(onLongClick = onLongClick, onClick = onClick)
-            .padding(horizontal = 11.dp),
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
     ) {
-        Row(
-            Modifier.align(Alignment.CenterStart),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(Icons.of(tool), null, tint = p.fg, modifier = Modifier.size(17.dp))
-            Label(tool.title, color = p.fg, size = 10.sp)
-        }
-        if (editing) {
-            Box(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 6.dp)
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(p.accent.copy(alpha = pulseAlpha)),
-            )
-        }
-    }
-}
-
-@Composable
-private fun ToolIconPicker(
-    selected: ToolId?,
-    canRemove: Boolean,
-    onPick: (ToolId) -> Unit,
-    onRemove: () -> Unit,
-    onCancel: () -> Unit,
-) {
-    val p = LocalPalette.current
-    Column(Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            if (canRemove && selected != null) {
-                Box(
-                    Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(p.surface)
-                        .clickable(onClick = onRemove),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Minus, "Remove", tint = p.accent, modifier = Modifier.size(14.dp))
-                }
-            } else {
-                Spacer(Modifier.size(28.dp))
-            }
-            Box(
-                Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(p.accent)
-                    .clickable(onClick = onCancel),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Check, "Done", tint = Color.White, modifier = Modifier.size(14.dp))
-            }
-        }
-        Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            ToolId.entries.chunked(4).forEach { row ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    row.forEach { t ->
-                        val on = t == selected
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .height(46.dp)
-                                .clip(CircleShape)
-                                .background(if (on) p.accent else p.surface)
-                                .clickable { onPick(t) },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(Icons.of(t), t.title, tint = if (on) Color.White else p.fg, modifier = Modifier.size(19.dp))
-                        }
-                    }
-                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
-                }
-            }
-        }
+        Icon(Icons.of(tool), null, tint = ShelfInk, modifier = Modifier.size(17.dp))
+        Label(tool.title, color = ShelfInk, size = 10.sp)
     }
 }
 
 /**
- * State 3: Active compact tool inside the Edge Shelf with top switcher + back-to-drawer pill.
+ * State 3: Compact Mini-Tool Card anchored to the edge (launched via long-press on any tool icon).
+ * Header provides a clean back-to-shelf dot, switcher pill, and expand-to-full-app dot.
  */
 @Composable
 private fun ToolShelfView(
@@ -1148,8 +730,8 @@ private fun ToolShelfView(
             exit = shrinkVertically(barSpec) + fadeOut(tween(120)),
         ) {
             Column {
-                TopBar(state, tools, actions)
-                Hairline()
+                MiniToolHeader(state, tools, actions)
+                Box(Modifier.fillMaxWidth().height(1.dp).background(ShelfBorder))
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -1187,49 +769,52 @@ private fun Modifier.stepThrough(state: PanelState, tools: List<ToolId>, actions
     }
 
 @Composable
-private fun TopBar(state: PanelState, tools: List<ToolId>, actions: PanelActions) {
+private fun MiniToolHeader(state: PanelState, tools: List<ToolId>, actions: PanelActions) {
     val p = LocalPalette.current
     val rot by animateFloatAsState(if (state.switcherOpen) 180f else 0f, spring(dampingRatio = 0.7f, stiffness = 600f), label = "chev")
     Row(
-        Modifier.fillMaxWidth().height(54.dp).padding(horizontal = 10.dp),
+        Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        // Back-to-shelf micro-dot
         Box(
             Modifier
-                .size(36.dp)
+                .size(34.dp)
                 .clip(CircleShape)
-                .background(p.raise)
-                .clickable { actions.setShelfMode(ShelfMode.EXPANDED) },
+                .background(ShelfTileBg)
+                .clickable { actions.setShelfMode(state.returnMode) },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Back, "Shelf", tint = p.fg, modifier = Modifier.size(16.dp))
+            Icon(Icons.Back, "Back to shelf", tint = ShelfInk, modifier = Modifier.size(15.dp))
         }
+        // Compact tool pill + switcher
         Row(
             Modifier
                 .weight(1f)
-                .height(36.dp)
+                .height(34.dp)
                 .clip(Pill)
-                .background(p.raise)
+                .background(ShelfTileBg)
                 .stepThrough(state, tools, actions)
                 .clickable { actions.toggleSwitcher() }
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.of(state.tool), null, tint = p.accent, modifier = Modifier.size(16.dp))
+            Icon(Icons.of(state.tool), null, tint = p.accent, modifier = Modifier.size(15.dp))
             Spacer(Modifier.width(8.dp))
-            Label(state.tool.title, Modifier.weight(1f), color = p.fg)
-            Icon(Icons.Chevron, null, tint = p.muted, modifier = Modifier.size(14.dp).rotate(rot))
+            Label(state.tool.title, Modifier.weight(1f), color = ShelfInk, size = 10.sp)
+            Icon(Icons.Chevron, null, tint = ShelfMuted, modifier = Modifier.size(13.dp).rotate(rot))
         }
+        // Expand-to-full-app micro-dot
         Box(
             Modifier
-                .size(36.dp)
+                .size(34.dp)
                 .clip(CircleShape)
-                .background(p.raise)
+                .background(ShelfTileBg)
                 .clickable { actions.openTool(state.tool) },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.OpenOut, "Open in app", tint = p.muted, modifier = Modifier.size(16.dp))
+            Icon(Icons.OpenOut, "Open in app", tint = ShelfInk, modifier = Modifier.size(15.dp))
         }
     }
 }
@@ -1245,17 +830,18 @@ private fun BoxScope.FloatingSwitcher(visible: Boolean, right: Boolean, state: P
     ) {
         Row(
             Modifier
-                .height(36.dp)
+                .height(34.dp)
                 .clip(Pill)
-                .background(p.raise.copy(alpha = 0.92f))
+                .background(ShelfTileBg.copy(alpha = 0.94f))
+                .border(1.dp, ShelfBorder, Pill)
                 .stepThrough(state, tools, actions)
-                .clickable { actions.setShelfMode(ShelfMode.EXPANDED) }
+                .clickable { actions.setShelfMode(state.returnMode) }
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.of(state.tool), null, tint = p.accent, modifier = Modifier.size(16.dp))
+            Icon(Icons.of(state.tool), null, tint = p.accent, modifier = Modifier.size(15.dp))
             Spacer(Modifier.width(6.dp))
-            Icon(Icons.Chevron, null, tint = p.muted, modifier = Modifier.size(14.dp))
+            Icon(Icons.Chevron, null, tint = ShelfMuted, modifier = Modifier.size(13.dp))
         }
     }
 }
@@ -1267,20 +853,24 @@ private fun SwitcherOverlay(state: PanelState, tools: List<ToolId>, actions: Pan
         enter = fadeIn(tween(160)) + slideInVertically(tween(220)) { -it / 12 },
         exit = fadeOut(tween(130)) + slideOutVertically(tween(160)) { -it / 12 },
     ) {
-        val p = LocalPalette.current
         Column(
             Modifier
                 .fillMaxSize()
-                .background(p.bg)
+                .background(ShelfSurface)
                 .pointerInput(Unit) { detectTapGestures { state.switcherOpen = false } }
                 .verticalScroll(rememberScrollState())
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             tools.chunked(2).forEach { row ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     row.forEach { t ->
-                        ShelfToolTile(t, editing = false, pulseAlpha = 0f, modifier = Modifier.weight(1f), onClick = { actions.pick(t) }, onLongClick = {})
+                        ShelfToolTile(
+                            tool = t,
+                            modifier = Modifier.weight(1f),
+                            onClick = { actions.pick(t) },
+                            onLongClick = { actions.openTool(t) },
+                        )
                     }
                     if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
@@ -1297,6 +887,8 @@ private fun PanelTool(t: ToolId, right: Boolean, tall: Boolean, actions: PanelAc
     val asleep = Build.VERSION.SDK_INT >= 30 && when (t) {
         ToolId.GPS -> location && (live and ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) == 0
         ToolId.SOUND, ToolId.TUNER, ToolId.SPECTRUM -> mic && (live and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) == 0
+        ToolId.SPEED -> (location && (live and ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) == 0) &&
+            (mic && (live and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) == 0)
         else -> false
     }
     if (asleep) {
@@ -1305,7 +897,7 @@ private fun PanelTool(t: ToolId, right: Boolean, tall: Boolean, actions: PanelAc
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Label(t.title)
+            Label(t.title, color = ShelfInk)
             DotButton("OPEN APP", primary = true) { actions.openTool(t) }
         }
         return
@@ -1319,6 +911,6 @@ private fun PanelTool(t: ToolId, right: Boolean, tall: Boolean, actions: PanelAc
             onLeave = { actions.leave() },
         )
     }
-    val clearance = if (tall && t != ToolId.RULER) 54.dp else 0.dp
+    val clearance = if (tall && t != ToolId.RULER) 52.dp else 0.dp
     ToolContent(t, env, Modifier.padding(top = clearance))
 }

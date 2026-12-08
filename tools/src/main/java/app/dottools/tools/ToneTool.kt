@@ -265,7 +265,6 @@ fun ToneTool(env: ToolEnv) {
                     }
                 },
             )
-            DotLockShockwave(trigger = ejectPulse, modifier = Modifier.fillMaxSize(), color = p.accent)
             Box(
                 Modifier
                     .size(if (env.compact) 74.dp else 88.dp)

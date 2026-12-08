@@ -83,6 +83,15 @@ fun PanelSettingsScreen(onBack: () -> Unit, requestPermissions: (Array<String>) 
     var editingQuickIdx by remember { mutableStateOf<Int?>(null) }
 
     fun update(f: (PanelConfig) -> PanelConfig) = Settings.updatePanel(f)
+    fun updateLayout(f: (PanelConfig) -> PanelConfig) {
+        if (cfg.layoutLocked) {
+            Haptics.play(view, Touch.REJECT)
+            return
+        }
+        Settings.updatePanel(f)
+    }
+    val locked = cfg.layoutLocked
+    val layoutAlpha = if (locked) 0.42f else 1f
 
     Column(Modifier.fillMaxSize().background(p.bg).statusBarsPadding().navigationBarsPadding()) {
         ScreenHeader("EDGE SHELF", onBack)
@@ -96,12 +105,21 @@ fun PanelSettingsScreen(onBack: () -> Unit, requestPermissions: (Array<String>) 
                     DotSwitch(cfg.enabled, "Edge shelf", onPanelToggle)
                 }
                 Hairline()
-                Control("Open mode") {
-                    Segmented(
-                        ShelfOpenMode.entries.map { it to it.label },
-                        cfg.openMode,
-                        Modifier.fillMaxWidth(),
-                    ) { m -> update { it.copy(openMode = m) } }
+                SettingRow("Layout lock", if (locked) "LOCKED" else "UNLOCKED") {
+                    DotSwitch(locked, "Layout lock") { v ->
+                        if (v) editingQuickIdx = null
+                        update { it.copy(layoutLocked = v) }
+                    }
+                }
+                Hairline()
+                Box(Modifier.alpha(layoutAlpha)) {
+                    Control("Open mode") {
+                        Segmented(
+                            ShelfOpenMode.entries.map { it to it.label },
+                            cfg.openMode,
+                            Modifier.fillMaxWidth(),
+                        ) { m -> updateLayout { it.copy(openMode = m) } }
+                    }
                 }
             }
             if (cfg.enabled && !canDraw) {
@@ -121,14 +139,14 @@ fun PanelSettingsScreen(onBack: () -> Unit, requestPermissions: (Array<String>) 
 
             // ── QUICK SHELF (2..5 SLOTS) ──
             Label("QUICK PILL · ${cfg.quickSlots.size}", Modifier.padding(top = 8.dp))
-            Card {
+            Card(Modifier.alpha(layoutAlpha)) {
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     cfg.quickSlots.forEachIndexed { idx, slot ->
-                        val active = editingQuickIdx == idx
+                        val active = !locked && editingQuickIdx == idx
                         Box(
                             Modifier
                                 .weight(1f)
@@ -136,8 +154,12 @@ fun PanelSettingsScreen(onBack: () -> Unit, requestPermissions: (Array<String>) 
                                 .clip(CircleShape)
                                 .background(if (active) p.accent else p.raise)
                                 .clickable {
-                                    Haptics.play(view, Touch.DETENT)
-                                    editingQuickIdx = if (active) null else idx
+                                    if (locked) {
+                                        Haptics.play(view, Touch.REJECT)
+                                    } else {
+                                        Haptics.play(view, Touch.DETENT)
+                                        editingQuickIdx = if (active) null else idx
+                                    }
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -151,9 +173,13 @@ fun PanelSettingsScreen(onBack: () -> Unit, requestPermissions: (Array<String>) 
                                 .clip(CircleShape)
                                 .background(p.raise)
                                 .clickable {
-                                    Haptics.play(view, Touch.DETENT)
-                                    val unused = QuickSlot.allChoices.firstOrNull { it !in cfg.quickSlots } ?: QuickSlot.Tool(ToolId.COMPASS)
-                                    update { c -> c.copy(quickSlots = (c.quickSlots + unused).take(5)) }
+                                    if (locked) {
+                                        Haptics.play(view, Touch.REJECT)
+                                    } else {
+                                        Haptics.play(view, Touch.DETENT)
+                                        val unused = QuickSlot.allChoices.firstOrNull { it !in cfg.quickSlots } ?: QuickSlot.Tool(ToolId.COMPASS)
+                                        updateLayout { c -> c.copy(quickSlots = (c.quickSlots + unused).take(5)) }
+                                    }
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -167,9 +193,13 @@ fun PanelSettingsScreen(onBack: () -> Unit, requestPermissions: (Array<String>) 
                                 .clip(CircleShape)
                                 .background(p.raise)
                                 .clickable {
-                                    Haptics.play(view, Touch.TICK)
-                                    editingQuickIdx = null
-                                    update { c -> c.copy(quickSlots = c.quickSlots.dropLast(1)) }
+                                    if (locked) {
+                                        Haptics.play(view, Touch.REJECT)
+                                    } else {
+                                        Haptics.play(view, Touch.TICK)
+                                        editingQuickIdx = null
+                                        updateLayout { c -> c.copy(quickSlots = c.quickSlots.dropLast(1)) }
+                                    }
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -177,7 +207,7 @@ fun PanelSettingsScreen(onBack: () -> Unit, requestPermissions: (Array<String>) 
                         }
                     }
                 }
-                val idx = editingQuickIdx
+                val idx = if (locked) null else editingQuickIdx
                 if (idx != null && idx in cfg.quickSlots.indices) {
                     Spacer(Modifier.height(12.dp))
                     Hairline()
@@ -194,7 +224,7 @@ fun PanelSettingsScreen(onBack: () -> Unit, requestPermissions: (Array<String>) 
                                         .background(if (on) p.accent else p.raise)
                                         .clickable {
                                             Haptics.play(view, Touch.DETENT)
-                                            update { c ->
+                                            updateLayout { c ->
                                                 val next = c.quickSlots.toMutableList()
                                                 next[idx] = slot
                                                 c.copy(quickSlots = next)
@@ -214,55 +244,55 @@ fun PanelSettingsScreen(onBack: () -> Unit, requestPermissions: (Array<String>) 
 
             // ── EXPANDED MODULES ──
             Label("EXPANDED MODULES", Modifier.padding(top = 8.dp))
-            Card {
+            Card(Modifier.alpha(layoutAlpha)) {
                 SettingRow("Telemetry strip") {
-                    DotSwitch(cfg.showTelemetry, "Telemetry strip") { v -> update { it.copy(showTelemetry = v) } }
+                    DotSwitch(cfg.showTelemetry, "Telemetry strip") { v -> updateLayout { it.copy(showTelemetry = v) } }
                 }
                 Hairline()
                 SettingRow("Glyph A1–A6 strip") {
-                    DotSwitch(cfg.showGlyphStrip, "Glyph strip") { v -> update { it.copy(showGlyphStrip = v) } }
+                    DotSwitch(cfg.showGlyphStrip, "Glyph strip") { v -> updateLayout { it.copy(showGlyphStrip = v) } }
                 }
                 Hairline()
                 SettingRow("Buzzer & Scan row") {
-                    DotSwitch(cfg.showActionRow, "Action row") { v -> update { it.copy(showActionRow = v) } }
+                    DotSwitch(cfg.showActionRow, "Action row") { v -> updateLayout { it.copy(showActionRow = v) } }
                 }
             }
 
             Label("HANDLE", Modifier.padding(top = 8.dp))
-            Card {
+            Card(Modifier.alpha(layoutAlpha)) {
                 Control("Side") {
-                    Segmented(listOf(Side.LEFT to "Left", Side.RIGHT to "Right"), cfg.side, Modifier.fillMaxWidth()) { s -> update { it.copy(side = s) } }
+                    Segmented(listOf(Side.LEFT to "Left", Side.RIGHT to "Right"), cfg.side, Modifier.fillMaxWidth()) { s -> updateLayout { it.copy(side = s) } }
                 }
                 Control("Position", "${(cfg.handleY * 100).roundToInt()}%") {
-                    DotSlider((cfg.handleY - 0.1f) / 0.8f, { f -> update { it.copy(handleY = 0.1f + f * 0.8f) } }, steps = 16, description = "Handle position")
+                    DotSlider((cfg.handleY - 0.1f) / 0.8f, { f -> updateLayout { it.copy(handleY = 0.1f + f * 0.8f) } }, steps = 16, description = "Handle position")
                 }
                 Control("Length", "${cfg.handleLength} DP") {
-                    DotSlider((cfg.handleLength - 60f) / 140f, { f -> update { it.copy(handleLength = (60 + f * 140).roundToInt()) } }, steps = 14, description = "Handle length")
+                    DotSlider((cfg.handleLength - 60f) / 140f, { f -> updateLayout { it.copy(handleLength = (60 + f * 140).roundToInt()) } }, steps = 14, description = "Handle length")
                 }
                 Control("Thickness") {
                     Segmented(
                         listOf(Thickness.THIN to "Thin", Thickness.REGULAR to "Regular", Thickness.BOLD to "Bold"),
                         cfg.thickness,
                         Modifier.fillMaxWidth(),
-                    ) { t -> update { it.copy(thickness = t) } }
+                    ) { t -> updateLayout { it.copy(thickness = t) } }
                 }
                 Control("Opacity", "${(cfg.idleAlpha * 100).roundToInt()}%") {
-                    DotSlider((cfg.idleAlpha - 0.05f) / 0.85f, { f -> update { it.copy(idleAlpha = 0.05f + f * 0.85f) } }, steps = 17, description = "Handle opacity")
+                    DotSlider((cfg.idleAlpha - 0.05f) / 0.85f, { f -> updateLayout { it.copy(idleAlpha = 0.05f + f * 0.85f) } }, steps = 17, description = "Handle opacity")
                 }
             }
 
             Label("DRAWER", Modifier.padding(top = 8.dp))
-            Card {
+            Card(Modifier.alpha(layoutAlpha)) {
                 Control("Width", "${cfg.width} DP") {
-                    DotSlider((cfg.width - 240f) / 120f, { f -> update { it.copy(width = (240 + f * 120).roundToInt()) } }, steps = 12, description = "Drawer width")
+                    DotSlider((cfg.width - 240f) / 120f, { f -> updateLayout { it.copy(width = (240 + f * 120).roundToInt()) } }, steps = 12, description = "Drawer width")
                 }
                 Control("Height", "${cfg.height} DP") {
-                    DotSlider((cfg.height - 280f) / 240f, { f -> update { it.copy(height = (280 + f * 240).roundToInt()) } }, steps = 12, description = "Drawer height")
+                    DotSlider((cfg.height - 280f) / 240f, { f -> updateLayout { it.copy(height = (280 + f * 240).roundToInt()) } }, steps = 12, description = "Drawer height")
                 }
             }
 
             Label("PINNED TOOLS", Modifier.padding(top = 8.dp))
-            Card {
+            Card(Modifier.alpha(layoutAlpha)) {
                 val included = cfg.tools
                 val all = included + ToolId.entries.filter { it !in included }
                 all.forEachIndexed { row, id ->
@@ -275,11 +305,11 @@ fun PanelSettingsScreen(onBack: () -> Unit, requestPermissions: (Array<String>) 
                                 .size(44.dp)
                                 .clip(CircleShape)
                                 .clickable {
-                                    if (on && included.size == 1) {
+                                    if (locked || (on && included.size == 1)) {
                                         Haptics.play(view, Touch.REJECT)
                                     } else {
                                         Haptics.play(view, Touch.DETENT)
-                                        update { c -> c.copy(tools = if (on) c.tools - id else c.tools + id) }
+                                        updateLayout { c -> c.copy(tools = if (on) c.tools - id else c.tools + id) }
                                     }
                                 },
                             contentAlignment = Alignment.Center,
@@ -297,13 +327,13 @@ fun PanelSettingsScreen(onBack: () -> Unit, requestPermissions: (Array<String>) 
                         Title(id.title, Modifier.weight(1f), color = if (on) p.fg else p.muted)
                         if (on) {
                             FullChip(id in cfg.tall) {
-                                update { c -> c.copy(tall = if (id in c.tall) c.tall - id else c.tall + id) }
+                                updateLayout { c -> c.copy(tall = if (id in c.tall) c.tall - id else c.tall + id) }
                             }
-                            Arrow(Icons.Up, "Move up", enabled = index > 0) {
-                                update { c -> c.copy(tools = c.tools.toMutableList().apply { add(index - 1, removeAt(index)) }) }
+                            Arrow(Icons.Up, "Move up", enabled = !locked && index > 0) {
+                                updateLayout { c -> c.copy(tools = c.tools.toMutableList().apply { add(index - 1, removeAt(index)) }) }
                             }
-                            Arrow(Icons.Down, "Move down", enabled = index < included.size - 1) {
-                                update { c -> c.copy(tools = c.tools.toMutableList().apply { add(index + 1, removeAt(index)) }) }
+                            Arrow(Icons.Down, "Move down", enabled = !locked && index < included.size - 1) {
+                                updateLayout { c -> c.copy(tools = c.tools.toMutableList().apply { add(index + 1, removeAt(index)) }) }
                             }
                         }
                     }

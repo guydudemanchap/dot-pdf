@@ -112,7 +112,8 @@ fun TunerTool(env: ToolEnv) {
 
     var inTune by remember { mutableStateOf(false) }
     var since by remember { mutableLongStateOf(0L) }
-    var tunePulse by remember { mutableIntStateOf(0) }
+    var tightLock by remember { mutableStateOf(false) }
+    var tightSince by remember { mutableLongStateOf(0L) }
     LaunchedEffect(heard) {
         val c = cents
         val now = SystemClock.uptimeMillis()
@@ -120,14 +121,21 @@ fun TunerTool(env: ToolEnv) {
             if (since == 0L) since = now
             if (!inTune && now - since >= 250) {
                 inTune = true
-                tunePulse++
                 Haptics.play(view, Touch.CONFIRM)
             }
         } else if (c == null || abs(c) > 6.0) {
             since = 0L
             inTune = false
         }
+        if (c != null && abs(c) <= 2.0) {
+            if (tightSince == 0L) tightSince = now
+            if (now - tightSince >= 250) tightLock = true
+        } else {
+            tightSince = 0L
+            tightLock = false
+        }
     }
+    val tunePulse = app.dottools.ui.rememberDebouncedPulse(tightLock, rearmMs = 350L)
 
     val needle by animateFloatAsState(
         (cents ?: 0.0).toFloat().coerceIn(-55f, 55f),

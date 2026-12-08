@@ -415,7 +415,6 @@ fun FluxMapTool(env: ToolEnv) {
                 }
                 drawCircle(reticleColor, if (scanning) 3.2.dp.toPx() else 2.2.dp.toPx(), cursor)
             }
-            DotLockShockwave(trigger = resetPulse, modifier = Modifier.fillMaxSize(), color = p.accent)
         }
 
         // Tactile Hold-to-Scan Nothing Red Dot + One-Tap Zero/Reset Dot

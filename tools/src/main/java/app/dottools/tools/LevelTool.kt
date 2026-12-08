@@ -62,11 +62,12 @@ fun LevelTool(env: ToolEnv) {
     val edgeDev = roll - ref - zeroEdge
     val value = if (mode == 0) flatTotal else abs(edgeDev)
     val isLevel = if (mode == 0) flatTotal < 0.4f else abs(edgeDev) < 0.3f
+    val debouncedLevelPulse = app.dottools.ui.rememberDebouncedPulse(isLevel && held == null)
 
-    // A clear click + 120 Hz shockwave when it locks level, and a soft tick for each degree on the way.
-    LaunchedEffect(isLevel, mode) {
-        if (isLevel && held == null) {
-            lockPulse++
+    // A clear click when it locks level, and a soft tick for each degree on the way.
+    LaunchedEffect(debouncedLevelPulse) {
+        if (debouncedLevelPulse > 0) {
+            lockPulse = debouncedLevelPulse
             Haptics.play(view, Touch.CONFIRM)
         }
     }

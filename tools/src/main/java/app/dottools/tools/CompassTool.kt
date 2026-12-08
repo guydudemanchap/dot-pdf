@@ -107,6 +107,13 @@ fun CompassTool(env: ToolEnv) {
     LaunchedEffect(onLock) { if (onLock) Haptics.play(view, Touch.CONFIRM) }
     val onTarget = targetBearing?.let { abs(diff(shown, it)) < 3f } ?: false
     LaunchedEffect(onTarget) { if (onTarget) Haptics.play(view, Touch.CONFIRM) }
+    val onCardinal = heading != null && minOf(
+        abs(diff(shown, 0f)),
+        abs(diff(shown, 90f)),
+        abs(diff(shown, 180f)),
+        abs(diff(shown, 270f)),
+    ) < 1.0f
+    val cardinalPulse = app.dottools.ui.rememberDebouncedPulse(onCardinal, rearmMs = 350L)
 
     val accuracy = heading?.accuracy ?: SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM
     val accuracyText = when (accuracy) {
@@ -117,7 +124,10 @@ fun CompassTool(env: ToolEnv) {
 
     if (env.compact) {
         Column(Modifier.fillMaxSize().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            CompassDial(shown, targetBearing, Modifier.weight(1f).fillMaxWidth(), numbers = false, locked = locked)
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                CompassDial(shown, targetBearing, Modifier.fillMaxSize(), numbers = false, locked = locked)
+                app.dottools.ui.DotLockShockwave(trigger = cardinalPulse, modifier = Modifier.matchParentSize(), color = p.accent)
+            }
             Row(verticalAlignment = Alignment.Bottom) {
                 Num("${pad3(shown)}°", 40.sp)
                 Spacer(Modifier.width(8.dp))
@@ -149,7 +159,10 @@ fun CompassTool(env: ToolEnv) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        CompassDial(shown, targetBearing, Modifier.fillMaxWidth().padding(horizontal = 8.dp), locked = locked)
+        Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+            CompassDial(shown, targetBearing, Modifier.fillMaxWidth(), locked = locked)
+            app.dottools.ui.DotLockShockwave(trigger = cardinalPulse, modifier = Modifier.matchParentSize(), color = p.accent)
+        }
         Row(verticalAlignment = Alignment.Bottom) {
             Num("${pad3(shown)}°", 80.sp)
             Spacer(Modifier.width(10.dp))

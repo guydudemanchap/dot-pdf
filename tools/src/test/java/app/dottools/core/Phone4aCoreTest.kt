@@ -8,6 +8,8 @@ import app.dottools.tools.ChromaSample
 import app.dottools.tools.FluxGrid
 import app.dottools.tools.PowerTelemetry
 import app.dottools.tools.ProtractorMath
+import app.dottools.tools.SpeedMath
+import app.dottools.tools.SpeedUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -131,6 +133,38 @@ class Phone4aCoreTest {
         assertEquals(0.5f, grid.cx, 0.001f)
         assertEquals(0.5f, grid.cy, 0.001f)
         assertEquals(0f, grid.cells.max(), 0.0001f)
+    }
+
+    @Test
+    fun speedMathGpsFilterAndDopplerRadar() {
+        // Stationary drift (< 1.2 km/h) and poor accuracy (> 35 m) are suppressed to 0
+        assertEquals(0f, SpeedMath.filterGpsMps(0.25f, hasSpeed = true, accuracyM = 5f), 0.0001f)
+        assertEquals(0f, SpeedMath.filterGpsMps(10f, hasSpeed = true, accuracyM = 48f), 0.0001f)
+        assertEquals(10f, SpeedMath.filterGpsMps(10f, hasSpeed = true, accuracyM = 6f), 0.0001f)
+        assertEquals(36f, SpeedMath.convert(10f, SpeedUnit.KMH), 0.05f)
+        assertEquals(22.37f, SpeedMath.convert(10f, SpeedUnit.MPH), 0.05f)
+
+        // Synthetic approaching target at +1.5 m/s -> Δf = 2 * 1.5 * 18500 / 343 ≈ +161.8 Hz
+        val sr = 44_100
+        val n = 2048
+        val fApproach = SpeedMath.CARRIER_HZ + (2.0 * 1.5 * SpeedMath.CARRIER_HZ / SpeedMath.SPEED_OF_SOUND_MPS)
+        val pcmApproach = ShortArray(n) { i ->
+            val carrier = 0.25 * kotlin.math.sin(2.0 * Math.PI * SpeedMath.CARRIER_HZ * i / sr)
+            val echo = 0.55 * kotlin.math.sin(2.0 * Math.PI * fApproach * i / sr)
+            ((carrier + echo) * Short.MAX_VALUE).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        val estApproach = SpeedMath.estimateDopplerMps(pcmApproach, sr)
+        assertTrue("Expected approaching ~+1.5 m/s, got $estApproach", abs(estApproach - 1.5) < 0.22)
+
+        // Synthetic receding target at -2.0 m/s -> Δf ≈ -215.7 Hz
+        val fRecede = SpeedMath.CARRIER_HZ - (2.0 * 2.0 * SpeedMath.CARRIER_HZ / SpeedMath.SPEED_OF_SOUND_MPS)
+        val pcmRecede = ShortArray(n) { i ->
+            val carrier = 0.25 * kotlin.math.sin(2.0 * Math.PI * SpeedMath.CARRIER_HZ * i / sr)
+            val echo = 0.55 * kotlin.math.sin(2.0 * Math.PI * fRecede * i / sr)
+            ((carrier + echo) * Short.MAX_VALUE).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        val estRecede = SpeedMath.estimateDopplerMps(pcmRecede, sr)
+        assertTrue("Expected receding ~-2.0 m/s, got $estRecede", abs(estRecede - (-2.0)) < 0.22)
     }
 }
 

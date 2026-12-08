@@ -187,7 +187,6 @@ fun PowerTool(env: ToolEnv) {
                     Num("${one(sample.tempC)}°", if (env.compact) 16.sp else 18.sp, color = if (thermalHot) p.accent else p.fg)
                     Label("C", size = 9.sp)
                 }
-                DotLockShockwave(trigger = peakPulse, modifier = Modifier.fillMaxSize(), color = p.accent)
             }
         }
 

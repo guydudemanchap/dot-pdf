@@ -292,13 +292,21 @@ fun SettingRow(title: String, hint: String? = null, trailing: @Composable BoxSco
 }
 
 @Composable
-fun ScreenHeader(title: String, onBack: () -> Unit, trailing: (@Composable () -> Unit)? = null) {
+fun ScreenHeader(
+    title: String,
+    onBack: () -> Unit,
+    dimLeading: Boolean = false,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val leadAlpha by animateFloatAsState(if (dimLeading) 0.30f else 1f, tween(180), label = "headDim")
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconTap(Icons.Back, "Back", onClick = onBack)
-        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { Label(title, color = LocalPalette.current.fg, size = 12.sp) }
+        IconTap(Icons.Back, "Back", modifier = Modifier.alpha(leadAlpha), onClick = { if (!dimLeading) onBack() })
+        Box(Modifier.weight(1f).alpha(leadAlpha), contentAlignment = Alignment.Center) {
+            Label(title, color = LocalPalette.current.fg, size = 12.sp)
+        }
         if (trailing != null) trailing() else Spacer(Modifier.size(44.dp))
     }
 }

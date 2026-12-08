@@ -104,7 +104,6 @@ fun ProtractorTool(env: ToolEnv) {
     val tilt by rememberTilt()
     var zeroRoll by remember { mutableFloatStateOf(0f) }
     var heldAngle by remember { mutableStateOf<Float?>(null) }
-    var lockPulse by remember { mutableIntStateOf(0) }
 
     // Camera mode ray angles in degrees (0° = right, -90° = up, 180° = left)
     var rayA by remember { mutableFloatStateOf(-150f) }
@@ -116,6 +115,7 @@ fun ProtractorTool(env: ToolEnv) {
     }
     val angle = heldAngle ?: liveAngle
     val (gradePct, gradeRatio) = ProtractorMath.gradeAndRatio(angle)
+    val snap90Pulse = app.dottools.ui.rememberDebouncedPulse(abs(angle - 90f) < 0.45f && heldAngle == null, rearmMs = 350L)
 
     Column(
         Modifier
@@ -161,13 +161,12 @@ fun ProtractorTool(env: ToolEnv) {
                 contentAlignment = Alignment.Center,
             ) {
                 ContactProtractorCanvas(angle = angle, modifier = Modifier.fillMaxSize())
-                DotLockShockwave(trigger = lockPulse, modifier = Modifier.fillMaxSize(), color = p.accent)
+                DotLockShockwave(trigger = snap90Pulse, modifier = Modifier.fillMaxSize(), color = p.accent)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DotButton("ZERO 0.0°", Modifier.weight(1.2f), primary = true, touch = Touch.CONFIRM) {
                     zeroRoll = tilt?.roll ?: 0f
                     heldAngle = null
-                    lockPulse++
                     Haptics.play(view, Touch.CONFIRM)
                 }
                 DotButton(
@@ -177,7 +176,6 @@ fun ProtractorTool(env: ToolEnv) {
                     touch = Touch.DETENT,
                 ) {
                     heldAngle = if (heldAngle == null) liveAngle else null
-                    if (heldAngle != null) lockPulse++
                 }
             }
         } else {
@@ -238,7 +236,7 @@ fun ProtractorTool(env: ToolEnv) {
                         heldAngle = null
                     },
                 )
-                DotLockShockwave(trigger = lockPulse, modifier = Modifier.fillMaxSize(), color = p.accent)
+                DotLockShockwave(trigger = snap90Pulse, modifier = Modifier.fillMaxSize(), color = p.accent)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DotButton(
@@ -248,7 +246,6 @@ fun ProtractorTool(env: ToolEnv) {
                     touch = Touch.CONFIRM,
                 ) {
                     heldAngle = if (heldAngle == null) liveAngle else null
-                    if (heldAngle != null) lockPulse++
                 }
                 DotButton("90°", Modifier.weight(0.8f), touch = Touch.DETENT) {
                     rayA = -135f

@@ -77,10 +77,8 @@ class PanelState(first: ToolId) {
     var awake by mutableStateOf(false)
     var shown by mutableStateOf(false)
     var shelfMode by mutableStateOf(ShelfMode.COMPACT)
+    var returnMode by mutableStateOf(ShelfMode.COMPACT)
     var switcherOpen by mutableStateOf(false)
-    var editMode by mutableStateOf(false)
-    var editingSlotIndex by mutableStateOf<Int?>(null)
-    var editSavedPulse by mutableIntStateOf(0)
     var tool by mutableStateOf(first)
     var flash by mutableIntStateOf(0)
     var scanMissPulse by mutableIntStateOf(0)
@@ -367,9 +365,9 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         panel = null
         state.shown = false
         state.switcherOpen = false
-        state.editMode = false
-        state.editingSlotIndex = null
-        state.shelfMode = initialOpenShelfMode()
+        val initial = initialOpenShelfMode()
+        state.shelfMode = initial
+        state.returnMode = initial
         syncHandleExclusion()
         try {
             wm.removeViewImmediate(v)
@@ -392,10 +390,6 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
     private fun settle(target: Float, velocity: Float = 0f) {
         anim?.cancel()
         state.switcherOpen = state.switcherOpen && target > 0f
-        if (target == 0f) {
-            state.editMode = false
-            state.editingSlotIndex = null
-        }
         anim = ui.launch {
             val spec = if (target > 0f) spring<Float>(dampingRatio = 0.72f, stiffness = 360f) else spring<Float>(dampingRatio = 1f, stiffness = 520f)
             animate(state.progress.floatValue, target, velocity, spec) { v, _ -> state.progress.floatValue = v }
@@ -453,9 +447,9 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         }
 
         override fun tap() {
-            state.shelfMode = initialOpenShelfMode()
-            state.editMode = false
-            state.editingSlotIndex = null
+            val initial = initialOpenShelfMode()
+            state.shelfMode = initial
+            state.returnMode = initial
             if (!ensurePanel()) return
             Log.i(TAG, "opened by a tap")
             feel(Touch.DETENT)
@@ -465,9 +459,9 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         override fun dragStart() {
             anim?.cancel()
             armed = false
-            state.shelfMode = initialOpenShelfMode()
-            state.editMode = false
-            state.editingSlotIndex = null
+            val initial = initialOpenShelfMode()
+            state.shelfMode = initial
+            state.returnMode = initial
             ensurePanel()
         }
 
@@ -479,6 +473,7 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
                 state.shelfMode == ShelfMode.COMPACT
             ) {
                 state.shelfMode = ShelfMode.EXPANDED
+                state.returnMode = ShelfMode.EXPANDED
                 feel(Touch.CONFIRM)
             }
             threshold(p)
@@ -508,8 +503,9 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         }
 
         override fun panelDrag(dxOutward: Float) {
-            if (dxOutward < -44f && state.shelfMode == ShelfMode.COMPACT && !state.editMode) {
+            if (dxOutward < -44f && state.shelfMode == ShelfMode.COMPACT) {
                 state.shelfMode = ShelfMode.EXPANDED
+                state.returnMode = ShelfMode.EXPANDED
                 feel(Touch.CONFIRM)
             }
             state.progress.floatValue = rubber(dragBase - dxOutward / panelWidthPx())
@@ -528,34 +524,27 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         }
 
         override fun close() {
-            if (state.editMode) {
-                state.editMode = false
-                state.editingSlotIndex = null
-                state.editSavedPulse++
-                feel(Touch.CONFIRM)
-                return
-            }
             Log.i(TAG, "closed by a tap outside or the app")
             settle(0f)
         }
 
         override fun setShelfMode(mode: ShelfMode) {
             state.shelfMode = mode
+            if (mode != ShelfMode.TOOL) state.returnMode = mode
             state.switcherOpen = false
-            state.editMode = false
-            state.editingSlotIndex = null
             feel(Touch.DETENT)
         }
 
-        override fun pick(tool: ToolId) {
+        override fun peekMiniTool(tool: ToolId, from: ShelfMode) {
             state.switcherOpen = false
-            state.editMode = false
-            state.editingSlotIndex = null
+            if (from != ShelfMode.TOOL) state.returnMode = from
             state.tool = tool
             state.shelfMode = ShelfMode.TOOL
-            feel(Touch.DETENT)
+            feel(Touch.CONFIRM)
             Settings.updatePanel { it.copy(lastTool = tool) }
         }
+
+        override fun pick(tool: ToolId) = peekMiniTool(tool, state.returnMode)
 
         override fun toggleSwitcher() {
             state.switcherOpen = !state.switcherOpen

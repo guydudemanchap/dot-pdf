@@ -170,7 +170,6 @@ fun RpmTool(env: ToolEnv) {
                     }
                 },
             )
-            DotLockShockwave(trigger = lockPulse, modifier = Modifier.fillMaxSize(), color = p.accent)
             // Center Start/Stop Strobe core button
             Box(
                 Modifier

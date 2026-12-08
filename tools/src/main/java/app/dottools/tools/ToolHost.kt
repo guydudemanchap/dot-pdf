@@ -64,6 +64,7 @@ fun ToolContent(id: ToolId, env: ToolEnv, modifier: Modifier = Modifier) {
             ToolId.PROTRACTOR -> ProtractorTool(env)
             ToolId.PING -> PingTool(env)
             ToolId.FLUXMAP -> FluxMapTool(env)
+            ToolId.SPEED -> SpeedTool(env)
         }
     }
 }
