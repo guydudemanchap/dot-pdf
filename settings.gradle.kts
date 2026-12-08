@@ -15,3 +15,4 @@ dependencyResolutionManagement {
 rootProject.name = "DotPDF"
 include(":app")
 include(":tools")
+include(":glyph4a")
