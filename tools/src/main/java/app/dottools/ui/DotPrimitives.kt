@@ -370,7 +370,7 @@ fun <T> SlidingDotSegmented(
         )
         Box(
             Modifier
-                .offset(x = xOffset)
+                .offset { androidx.compose.ui.unit.IntOffset(xOffset.roundToPx(), 0) }
                 .width(itemWidth)
                 .fillMaxHeight()
                 .clip(inner)

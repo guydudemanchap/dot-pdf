@@ -21,6 +21,7 @@ import android.util.Log
 import android.view.Display
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -51,6 +52,7 @@ import app.dottools.MainActivity
 import app.dottools.R
 import app.dottools.data.PanelConfig
 import app.dottools.data.Settings
+import app.dottools.data.ShelfOpenMode
 import app.dottools.data.Side
 import app.dottools.data.ToolId
 import app.dottools.sensors.Torch
@@ -63,6 +65,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 enum class ShelfMode { COMPACT, EXPANDED, TOOL }
@@ -82,11 +85,16 @@ class PanelState(first: ToolId) {
     var tool by mutableStateOf(first)
     var flash by mutableIntStateOf(0)
     var scanMissPulse by mutableIntStateOf(0)
+    var screenWidthDp by mutableFloatStateOf(390f)
+    var screenHeightDp by mutableFloatStateOf(844f)
 }
 
 /**
- * The edge panel. Two windows: a slim handle that lives on the screen edge, and a full-screen
- * window that exists only while the panel is out, so nothing covers other apps the rest of the time.
+ * The edge shelf service. Two non-modal overlay windows:
+ *  1. Slim edge handle (`FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCH_MODAL`)
+ *  2. Compact `WRAP_CONTENT x WRAP_CONTENT` shelf window (`FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCH_MODAL |
+ *     FLAG_WATCH_OUTSIDE_TOUCH`), anchored cleanly to the configured edge so taps outside pass
+ *     through to the underlying app AND dismiss the shelf immediately without ever hijacking focus.
  */
 class PanelService : LifecycleService(), SavedStateRegistryOwner {
     private val saved = SavedStateRegistryController.create(this)
@@ -97,7 +105,8 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
     private val ui = CoroutineScope(SupervisorJob() + AndroidUiDispatcher.Main)
     private val state = PanelState(firstTool(Settings.panel.value))
     private var handle: ComposeView? = null
-    private var panel: BackFrame? = null
+    private var panel: PanelFrame? = null
+    private var panelFocusable = false
     private var anim: Job? = null
     private var types = 0
     private var dragBase = 0f
@@ -121,9 +130,9 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         }
         wm = windowContext.getSystemService(WindowManager::class.java)
         landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        refreshScreenMetrics()
         createChannel()
         ContextCompat.registerReceiver(this, screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
-        // Every change made in the app shows up on the handle straight away.
         lifecycleScope.launch { Settings.panel.collect { apply(it) } }
     }
 
@@ -146,6 +155,7 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         landscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+        refreshScreenMetrics()
         Log.i(TAG, "configuration changed")
         closeNow()
         apply(Settings.panel.value)
@@ -155,10 +165,7 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         if (current === this) current = null
         closeNow()
         removeHandle()
-        try {
-            unregisterReceiver(screenOff)
-        } catch (_: Exception) {
-        }
+        runCatching { unregisterReceiver(screenOff) }
         ui.cancel()
         liveTypes.value = 0
         super.onDestroy()
@@ -168,17 +175,15 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
 
     private fun granted(permission: String) = ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
 
-    /**
-     * Location and microphone may only be added while Dot Tools is open on screen, so after a restart the
-     * panel runs with the basic type until the app is opened once. The panel says so where it matters.
-     */
     private fun goForeground(fromApp: Boolean) {
         val base = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
         var t = base
         if (Build.VERSION.SDK_INT >= 29) {
             val loc = ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-            val mic = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             if ((fromApp || (types and loc) != 0) && granted(Manifest.permission.ACCESS_FINE_LOCATION)) t = t or loc
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            val mic = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             if ((fromApp || (types and mic) != 0) && granted(Manifest.permission.RECORD_AUDIO)) t = t or mic
         }
         types = try {
@@ -216,8 +221,8 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         val side = if (Settings.panel.value.side == Side.RIGHT) "right" else "left"
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notif)
-            .setContentTitle("Edge panel is on")
-            .setContentText("Swipe in from the $side edge. Tap here to customise it.")
+            .setContentTitle("Edge shelf is on")
+            .setContentText("Swipe from the $side edge.")
             .setContentIntent(open)
             .addAction(0, "Turn off", stop)
             .setOngoing(true)
@@ -240,33 +245,90 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         return dm.widthPixels to dm.heightPixels
     }
 
-    private fun params(w: Int, h: Int, focusable: Boolean, name: String) = WindowManager.LayoutParams(
-        w, h,
-        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-        (if (focusable) 0 else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) or
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
-        PixelFormat.TRANSLUCENT,
-    ).apply {
-        layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30) {
-            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-        } else {
-            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-        }
-        if (Build.VERSION.SDK_INT >= 30) fitInsetsTypes = 0
-        title = name
+    private fun refreshScreenMetrics() {
+        val d = resources.displayMetrics.density.coerceAtLeast(1f)
+        val (sw, sh) = screenSize()
+        state.screenWidthDp = sw / d
+        state.screenHeightDp = sh / d
     }
 
+    private fun baseParams(w: Int, h: Int, focusable: Boolean, watchOutside: Boolean, name: String) =
+        WindowManager.LayoutParams(
+            w,
+            h,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            (if (focusable) 0 else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                (if (watchOutside) WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH else 0) or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30) {
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            } else {
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+            if (Build.VERSION.SDK_INT >= 30) fitInsetsTypes = 0
+            title = name
+        }
+
+    @android.annotation.SuppressLint("RtlHardcoded")
     private fun handleParams(cfg: PanelConfig): WindowManager.LayoutParams {
         val d = resources.displayMetrics.density
         val (_, sh) = screenSize()
         val len = (cfg.handleLength * d).roundToInt()
-        return params((HANDLE_WIDTH_DP * d).roundToInt(), len, focusable = false, name = "Dot Tools handle").apply {
+        return baseParams(
+            w = (HANDLE_WIDTH_DP * d).roundToInt(),
+            h = len,
+            focusable = false,
+            watchOutside = false,
+            name = "Dot Tools handle",
+        ).apply {
             gravity = Gravity.TOP or if (cfg.side == Side.RIGHT) Gravity.RIGHT else Gravity.LEFT
             x = 0
             y = (cfg.handleY * sh - len / 2f).roundToInt().coerceIn(0, max(0, sh - len))
         }
+    }
+
+    @android.annotation.SuppressLint("RtlHardcoded")
+    private fun panelParams(cfg: PanelConfig): WindowManager.LayoutParams {
+        val d = resources.displayMetrics.density.coerceAtLeast(1f)
+        val (_, sh) = screenSize()
+        val safeTopPx = (44f * d).roundToInt()
+        val safeBottomPx = (36f * d).roundToInt()
+        val maxAvailH = max(240, sh - safeTopPx - safeBottomPx)
+        val tall = state.shelfMode == ShelfMode.TOOL && state.tool in cfg.tall
+        val estHDp = when {
+            state.shelfMode == ShelfMode.COMPACT -> (cfg.quickSlots.size.coerceIn(2, 5) * 54 + 54).toFloat()
+            tall -> (sh / d) - 80f
+            else -> maxOf(cfg.height.toFloat(), 388f)
+        }
+        val estHPx = min((estHDp * d).roundToInt(), maxAvailH)
+        val topY = if (tall) {
+            safeTopPx
+        } else {
+            (cfg.handleY * sh - estHPx / 2f).roundToInt()
+                .coerceIn(safeTopPx, max(safeTopPx, sh - safeBottomPx - estHPx))
+        }
+        val marginPx = if (tall) 0 else (10f * d).roundToInt()
+        return baseParams(
+            w = ViewGroup.LayoutParams.WRAP_CONTENT,
+            h = ViewGroup.LayoutParams.WRAP_CONTENT,
+            focusable = panelFocusable,
+            watchOutside = true,
+            name = "Dot Tools shelf",
+        ).apply {
+            gravity = Gravity.TOP or if (cfg.side == Side.RIGHT) Gravity.RIGHT else Gravity.LEFT
+            x = marginPx
+            y = topY
+            windowAnimations = 0
+        }
+    }
+
+    private fun updatePanelLayout(cfg: PanelConfig = Settings.panel.value) {
+        val v = panel ?: return
+        runCatching { wm.updateViewLayout(v, panelParams(cfg)) }
     }
 
     private fun prepare(v: View) {
@@ -281,27 +343,27 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
             removeHandle()
             return
         }
+        refreshScreenMetrics()
+        updatePanelLayout(cfg)
         val lp = handleParams(cfg)
         val existing = handle
         if (existing != null) {
-            try {
-                wm.updateViewLayout(existing, lp)
-            } catch (_: Exception) {
-            }
+            runCatching { wm.updateViewLayout(existing, lp) }
             return
         }
         val v = ComposeView(windowContext)
         prepare(v)
         v.setContent { HandleUi(state, actions) }
-        // Keep Back from firing on the handle itself while closed. Android allows up to 200 dp per edge.
         v.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
             syncHandleExclusion(view)
         }
-        try {
+        val added = runCatching {
             wm.addView(v, lp)
             handle = v
-        } catch (_: Exception) {
-            v.disposeComposition()
+        }
+        if (added.isFailure) {
+            Log.w(TAG, "Failed to attach handle overlay", added.exceptionOrNull())
+            runCatching { v.disposeComposition() }
         }
     }
 
@@ -314,66 +376,63 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
     private fun removeHandle() {
         val v = handle ?: return
         handle = null
-        try {
-            wm.removeViewImmediate(v)
-        } catch (_: Exception) {
-        }
-        v.disposeComposition()
+        runCatching { wm.removeViewImmediate(v) }
+        runCatching { v.disposeComposition() }
     }
 
     private fun ensurePanel(): Boolean {
         if (panel != null) return true
-        val root = BackFrame(
+        refreshScreenMetrics()
+        panelFocusable = false
+        val root = PanelFrame(
             windowContext,
             isOpen = { state.progress.floatValue > 0f },
+            onOutside = {
+                Log.i(TAG, "closed by outside touch")
+                closeNow()
+            },
             onBack = {
                 Log.i(TAG, "closed by Back")
-                settle(0f)
+                closeNow()
             },
-        ).apply {
-            isFocusable = true
-            isFocusableInTouchMode = true
-        }
+        )
         prepare(root)
         val compose = ComposeView(windowContext)
         compose.setContent { PanelUi(state, actions) }
-        root.addView(compose, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        val lp = params(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, focusable = true, name = "Dot Tools panel").apply {
-            gravity = Gravity.TOP or Gravity.LEFT
-            windowAnimations = 0
-        }
-        return try {
+        root.addView(
+            compose,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        val lp = panelParams(Settings.panel.value)
+        return runCatching {
             wm.addView(root, lp)
             panel = root
             state.shown = true
             syncHandleExclusion()
-            root.requestFocus()
             true
-        } catch (_: Exception) {
-            compose.disposeComposition()
-            false
-        }
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to attach shelf overlay", err)
+            runCatching { compose.disposeComposition() }
+        }.getOrDefault(false)
     }
 
     private fun initialOpenShelfMode(): ShelfMode = when (Settings.panel.value.openMode) {
-        app.dottools.data.ShelfOpenMode.EXPANDED -> ShelfMode.EXPANDED
-        app.dottools.data.ShelfOpenMode.COMPACT, app.dottools.data.ShelfOpenMode.SMART_PULL -> ShelfMode.COMPACT
+        ShelfOpenMode.EXPANDED -> ShelfMode.EXPANDED
+        ShelfOpenMode.COMPACT, ShelfOpenMode.SMART_PULL -> ShelfMode.COMPACT
     }
 
     private fun removePanel() {
         val v = panel ?: return
         panel = null
+        panelFocusable = false
         state.shown = false
         state.switcherOpen = false
         val initial = initialOpenShelfMode()
         state.shelfMode = initial
         state.returnMode = initial
         syncHandleExclusion()
-        try {
-            wm.removeViewImmediate(v)
-        } catch (_: Exception) {
-        }
-        (v.getChildAt(0) as? ComposeView)?.disposeComposition()
+        runCatching { wm.removeViewImmediate(v) }
+        runCatching { (v.getChildAt(0) as? ComposeView)?.disposeComposition() }
     }
 
     // ---- Motion ----
@@ -381,25 +440,30 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
     private fun panelWidthPx(): Float = Settings.panel.value.width * resources.displayMetrics.density
 
     private fun rubber(p: Float): Float = when {
-        p > 1f -> 1f + (p - 1f) * 0.22f
+        p > 1f -> 1f + (p - 1f) * 0.18f
         p < 0f -> 0f
         else -> p
     }
 
-    /** Spring to open or shut, carrying the speed of the finger into the motion. */
+    /** Spring to open or detach cleanly on shut. */
     private fun settle(target: Float, velocity: Float = 0f) {
         anim?.cancel()
         state.switcherOpen = state.switcherOpen && target > 0f
+        if (target <= 0f) {
+            closeNow()
+            return
+        }
         anim = ui.launch {
-            val spec = if (target > 0f) spring<Float>(dampingRatio = 0.72f, stiffness = 360f) else spring<Float>(dampingRatio = 1f, stiffness = 520f)
+            val spec = spring<Float>(dampingRatio = 0.78f, stiffness = 400f)
             animate(state.progress.floatValue, target, velocity, spec) { v, _ -> state.progress.floatValue = v }
-            if (target == 0f) removePanel()
         }
     }
 
+    /** Immediate non-blocking detachment so the overlay can never get stuck on screen. */
     private fun closeNow() {
-        if (panel != null) Log.i(TAG, "closed at once")
+        if (panel != null) Log.i(TAG, "detached immediately")
         anim?.cancel()
+        anim = null
         state.progress.floatValue = 0f
         removePanel()
     }
@@ -409,7 +473,6 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         Haptics.play(v, t)
     }
 
-    /** A soft click as you pass the point where letting go opens the panel, and a tick if you pull back. */
     private fun threshold(p: Float) {
         if (!armed && p > OPEN_AT) {
             armed = true
@@ -423,10 +486,7 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
     private fun launchApp(extra: Intent.() -> Unit) {
         val i = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).apply(extra)
         closeNow()
-        try {
-            startActivity(i)
-        } catch (_: Exception) {
-        }
+        runCatching { startActivity(i) }
     }
 
     private val actions = object : PanelActions {
@@ -451,7 +511,7 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
             state.shelfMode = initial
             state.returnMode = initial
             if (!ensurePanel()) return
-            Log.i(TAG, "opened by a tap")
+            Log.i(TAG, "opened by tap")
             feel(Touch.DETENT)
             settle(1f, 2f)
         }
@@ -468,12 +528,13 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         override fun drag(dx: Float) {
             val p = rubber(dx / panelWidthPx())
             state.progress.floatValue = p
-            if (Settings.panel.value.openMode == app.dottools.data.ShelfOpenMode.SMART_PULL &&
+            if (Settings.panel.value.openMode == ShelfOpenMode.SMART_PULL &&
                 p > 0.72f &&
                 state.shelfMode == ShelfMode.COMPACT
             ) {
                 state.shelfMode = ShelfMode.EXPANDED
                 state.returnMode = ShelfMode.EXPANDED
+                updatePanelLayout()
                 feel(Touch.CONFIRM)
             }
             threshold(p)
@@ -486,7 +547,6 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
                 vp < -FLING -> false
                 else -> state.progress.floatValue > OPEN_AT
             }
-            Log.i(TAG, "handle released: speed $vp, pulled ${state.progress.floatValue}, ${if (open) "open" else "close"}")
             settle(if (open) 1f else 0f, vp)
         }
 
@@ -506,6 +566,7 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
             if (dxOutward < -44f && state.shelfMode == ShelfMode.COMPACT) {
                 state.shelfMode = ShelfMode.EXPANDED
                 state.returnMode = ShelfMode.EXPANDED
+                updatePanelLayout()
                 feel(Touch.CONFIRM)
             }
             state.progress.floatValue = rubber(dragBase - dxOutward / panelWidthPx())
@@ -519,19 +580,16 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
                 else -> state.progress.floatValue > 0.6f
             }
             if (!open) feel(Touch.TICK)
-            Log.i(TAG, "panel released: speed $vp, at ${state.progress.floatValue}, ${if (open) "stay" else "close"}")
             settle(if (open) 1f else 0f, vp)
         }
 
-        override fun close() {
-            Log.i(TAG, "closed by a tap outside or the app")
-            settle(0f)
-        }
+        override fun close() = closeNow()
 
         override fun setShelfMode(mode: ShelfMode) {
             state.shelfMode = mode
             if (mode != ShelfMode.TOOL) state.returnMode = mode
             state.switcherOpen = false
+            updatePanelLayout()
             feel(Touch.DETENT)
         }
 
@@ -540,6 +598,7 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
             if (from != ShelfMode.TOOL) state.returnMode = from
             state.tool = tool
             state.shelfMode = ShelfMode.TOOL
+            updatePanelLayout()
             feel(Touch.CONFIRM)
             Settings.updatePanel { it.copy(lastTool = tool) }
         }
@@ -549,6 +608,12 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         override fun toggleSwitcher() {
             state.switcherOpen = !state.switcherOpen
             feel(Touch.TICK)
+        }
+
+        override fun setFocusable(focusable: Boolean) {
+            if (panelFocusable == focusable) return
+            panelFocusable = focusable
+            updatePanelLayout()
         }
 
         override fun openTool(tool: ToolId) = launchApp {
@@ -579,7 +644,6 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
     }
 
     companion object {
-        /** The running panel, for the debug build's automated checks only. */
         @Volatile
         private var current: PanelService? = null
 
@@ -601,7 +665,6 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         const val ACTION_STOP = "app.dottools.action.STOP_PANEL"
         const val EXTRA_FROM_APP = "fromApp"
 
-        /** Which foreground types the running panel holds, so it can tell when GPS or sound can't run in it yet. */
         val liveTypes = MutableStateFlow(0)
 
         fun firstTool(cfg: PanelConfig): ToolId =
@@ -609,25 +672,38 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
 
         fun start(context: Context, fromApp: Boolean) {
             if (!Settings.panel.value.enabled || !Settings.canDrawOverlays(context)) return
-            try {
+            runCatching {
                 ContextCompat.startForegroundService(context, Intent(context, PanelService::class.java).putExtra(EXTRA_FROM_APP, fromApp))
-            } catch (_: Exception) {
             }
         }
 
         fun stop(context: Context) {
-            context.stopService(Intent(context, PanelService::class.java))
+            runCatching { context.stopService(Intent(context, PanelService::class.java)) }
         }
     }
 }
 
-/** Root of the panel window. Closes the panel on Back when open, whichever way the phone sends it. */
-private class BackFrame(
+/**
+ * Non-modal root container for the `WRAP_CONTENT` shelf window.
+ * Intercepts `MotionEvent.ACTION_OUTSIDE` so taps outside both pass through to the app underneath
+ * AND immediately dismiss the shelf.
+ */
+@android.annotation.SuppressLint("ViewConstructor")
+private class PanelFrame(
     context: Context,
     private val isOpen: () -> Boolean,
+    private val onOutside: () -> Unit,
     private val onBack: () -> Unit,
 ) : FrameLayout(context) {
     private var callback: Any? = null
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_OUTSIDE && isOpen()) {
+            onOutside()
+            return false
+        }
+        return super.dispatchTouchEvent(ev)
+    }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_BACK && isOpen()) {
@@ -647,7 +723,9 @@ private class BackFrame(
         super.onAttachedToWindow()
         if (Build.VERSION.SDK_INT >= 33) {
             val cb = OnBackInvokedCallback { if (isOpen()) onBack() }
-            findOnBackInvokedDispatcher()?.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, cb)
+            runCatching {
+                findOnBackInvokedDispatcher()?.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, cb)
+            }
             callback = cb
         }
     }
@@ -655,7 +733,7 @@ private class BackFrame(
     override fun onDetachedFromWindow() {
         if (Build.VERSION.SDK_INT >= 33) {
             val cb = callback as? OnBackInvokedCallback
-            if (cb != null) findOnBackInvokedDispatcher()?.unregisterOnBackInvokedCallback(cb)
+            if (cb != null) runCatching { findOnBackInvokedDispatcher()?.unregisterOnBackInvokedCallback(cb) }
         }
         callback = null
         super.onDetachedFromWindow()

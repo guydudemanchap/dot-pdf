@@ -1,6 +1,5 @@
 package app.dottools.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -72,10 +71,6 @@ fun ToolScreen(id: ToolId, onBack: () -> Unit, requestPermissions: (Array<String
     var touchLocked by remember(id) { mutableStateOf(false) }
 
     if (immersive) ImmersiveSystemBars(active = true)
-    // Intercept accidental Back gesture while Instrument Touch Lock is engaged.
-    BackHandler(enabled = touchLocked) {
-        Haptics.play(view, Touch.REJECT)
-    }
 
     CompositionLocalProvider(LocalFullScreenOverlay provides overlayHost) {
         Box(Modifier.fillMaxSize().background(p.bg)) {

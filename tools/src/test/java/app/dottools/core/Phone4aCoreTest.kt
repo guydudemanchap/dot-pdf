@@ -2,7 +2,11 @@ package app.dottools.core
 
 import app.dottools.data.QuickAction
 import app.dottools.data.QuickSlot
+import app.dottools.data.ShelfOpenMode
+import app.dottools.data.Side
+import app.dottools.data.Thickness
 import app.dottools.data.ToolId
+import app.dottools.data.migratePanelConfig
 import app.dottools.engine.SignalAudio
 import app.dottools.tools.ChromaSample
 import app.dottools.tools.FluxGrid
@@ -10,10 +14,16 @@ import app.dottools.tools.PowerTelemetry
 import app.dottools.tools.ProtractorMath
 import app.dottools.tools.SpeedMath
 import app.dottools.tools.SpeedUnit
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 import kotlin.math.abs
 
 class Phone4aCoreTest {
@@ -36,7 +46,6 @@ class Phone4aCoreTest {
 
     @Test
     fun powerWattsFormulaIsAccurate() {
-        // 4,000 mV * 2,500,000 uA (2.5 A) = 10.0 W
         val watts = PowerTelemetry.computeWatts(voltageMv = 4000, currentUa = 2_500_000)
         assertEquals(10.0f, watts, 0.01f)
     }
@@ -59,6 +68,7 @@ class Phone4aCoreTest {
         val slots = listOf(
             QuickSlot.Tool(ToolId.TORCH),
             QuickSlot.Tool(ToolId.PING),
+            QuickSlot.Tool(ToolId.SPEED),
             QuickSlot.Action(QuickAction.SCAN),
             QuickSlot.Action(QuickAction.BUZZER),
             QuickSlot.Action(QuickAction.GLYPH),
@@ -71,6 +81,129 @@ class Phone4aCoreTest {
         assertNull(QuickSlot.decode("X:UNKNOWN"))
         assertNull(QuickSlot.decode("T:NONEXISTENT"))
         assertEquals(4, QuickSlot.defaults.size)
+    }
+
+    @Test
+    fun panelConfigMigratesAcrossVersionsAndRecoversCorruptPrefs() {
+        // v0 -> v3 appends roundTwo tools and CONVERTER to tall while preserving user order
+        val v0 = migratePanelConfig(
+            version = 0,
+            toolsRaw = "COMPASS,TORCH",
+            tallRaw = "RULER",
+            openModeRaw = null,
+            quickSlotsRaw = null,
+        )
+        assertTrue(v0.tools.startsWithPrefix(listOf(ToolId.COMPASS, ToolId.TORCH)))
+        assertTrue(ToolId.roundTwo.all { it in v0.tools })
+        assertTrue(ToolId.CONVERTER in v0.tall && ToolId.RULER in v0.tall)
+        assertEquals(ShelfOpenMode.SMART_PULL, v0.openMode)
+        assertEquals(QuickSlot.defaults, v0.quickSlots)
+        assertFalse(v0.layoutLocked)
+
+        // v1 -> v3 behaves identically to pre-v2 migration
+        val v1 = migratePanelConfig(version = 1, toolsRaw = "LEVEL,GPS", tallRaw = "")
+        assertTrue(ToolId.TIMER in v1.tools && ToolId.CONVERTER in v1.tall)
+
+        // v2 -> v3 preserves exact saved tools without re-appending removed roundTwo tools
+        val v2 = migratePanelConfig(
+            version = 2,
+            toolsRaw = "TORCH,SPEED",
+            tallRaw = "RULER",
+            openModeRaw = "COMPACT",
+            quickSlotsRaw = "T:TORCH,A:SCAN,T:SPEED",
+            layoutLocked = true,
+        )
+        assertEquals(listOf(ToolId.TORCH, ToolId.SPEED), v2.tools)
+        assertEquals(setOf(ToolId.RULER), v2.tall)
+        assertEquals(ShelfOpenMode.COMPACT, v2.openMode)
+        assertEquals(
+            listOf(QuickSlot.Tool(ToolId.TORCH), QuickSlot.Action(QuickAction.SCAN), QuickSlot.Tool(ToolId.SPEED)),
+            v2.quickSlots,
+        )
+        assertTrue(v2.layoutLocked)
+
+        // Corrupt / garbage / NaN prefs recover cleanly without throwing
+        val corrupt = migratePanelConfig(
+            version = 3,
+            sideRaw = "UPSIDE_DOWN",
+            handleY = Float.NaN,
+            handleLength = 9999,
+            thicknessRaw = "MEGA",
+            idleAlpha = Float.POSITIVE_INFINITY,
+            width = -50,
+            height = 10_000,
+            toolsRaw = "BROKEN,INVALID",
+            lastToolRaw = "NOPE",
+            tallRaw = "GARBAGE",
+            openModeRaw = "PORTAL",
+            quickSlotsRaw = "T:TORCH", // only 1 slot (< 2) -> falls back to defaults
+        )
+        assertEquals(Side.RIGHT, corrupt.side)
+        assertEquals(Thickness.REGULAR, corrupt.thickness)
+        assertEquals(ShelfOpenMode.SMART_PULL, corrupt.openMode)
+        assertEquals(QuickSlot.defaults, corrupt.quickSlots)
+        assertEquals(ToolId.defaultPanel, corrupt.tools)
+        assertTrue(corrupt.handleY in 0.05f..0.95f)
+        assertTrue(corrupt.handleLength in 60..200)
+        assertTrue(corrupt.width in 220..420)
+        assertTrue(corrupt.height in 260..640)
+    }
+
+    @Test
+    fun chamberKnockSecretsRemainBackwardCompatible() {
+        val binder = object : Binder {
+            private val key = ByteArray(32) { (it * 19 + 7).toByte() }
+            override fun mac(data: ByteArray): ByteArray =
+                Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(key, "HmacSHA256")) }.doFinal(data)
+        }
+        val f = File.createTempFile("knock-compat", ".slots").apply { deleteOnExit(); delete() }
+        val ring = Keyring(f, binder, iterations = 500)
+
+        // Default pre-speed knock (phrase + brightness) and speed-bound custom knock both work
+        val legacySecret = Keyring.secret(Morse.normalize("  HE IS ALIVE "), 3)
+        val created = ring.create(legacySecret)
+        assertNotNull(ring.open(Keyring.secret("HE IS ALIVE", 3)))
+        assertNull(ring.open(Keyring.secret("HE IS ALIVE", 2)))
+
+        // Custom knock override (new phrase + brightness + custom WPM) rewraps cleanly
+        val customSecret = Keyring.secret(Morse.normalize("CUSTOM KNOCK"), 5, 14)
+        ring.rewrap(created, customSecret)
+        assertNull(ring.open(legacySecret))
+        assertArrayEquals(created.master, ring.open(Keyring.secret("CUSTOM KNOCK", 5, 14))!!.master)
+        assertNull(ring.open(Keyring.secret("CUSTOM KNOCK", 5, 8)))
+        f.delete()
+    }
+
+    @Test
+    fun morseSosAndWestBengalConverterUnitsAreExact() {
+        // International SOS: 3 dots + 3 dashes + 3 dots = 9 flashes, alternating on/off
+        val sos = Signal.SOS.steps()
+        assertEquals(9, sos.count { it.on })
+        assertTrue(sos.first().on && !sos.last().on)
+        for (i in 1 until sos.size) {
+            assertTrue("Consecutive off steps at $i", sos[i].on || sos[i - 1].on)
+        }
+
+        // West Bengal / Indian units exact identities
+        val bigha = Units.byId("bigha")!!
+        val katha = Units.byId("katha")!!
+        val chhatak = Units.byId("chhatak")!!
+        val sqft = Units.byId("sqft")!!
+        val decimal = Units.byId("decimal")!!
+        val tola = Units.byId("tola")!!
+        val gram = Units.byId("g")!!
+        val quintal = Units.byId("quintal")!!
+        val kg = Units.byId("kg")!!
+        val lakh = Units.byId("lakh")!!
+        val crore = Units.byId("crore")!!
+
+        assertEquals(20.0, Units.convert(1.0, bigha, katha), 1e-6)
+        assertEquals(16.0, Units.convert(1.0, katha, chhatak), 1e-6)
+        assertEquals(720.0, Units.convert(1.0, katha, sqft), 1e-6)
+        assertEquals(435.6, Units.convert(1.0, decimal, sqft), 1e-6)
+        assertEquals(11.6638038, Units.convert(1.0, tola, gram), 1e-6)
+        assertEquals(100.0, Units.convert(1.0, quintal, kg), 1e-6)
+        assertEquals(100.0, Units.convert(1.0, crore, lakh), 1e-6)
     }
 
     @Test
@@ -124,7 +257,6 @@ class Phone4aCoreTest {
         assertTrue("Center cluster should be energized", grid.cells.max() > 0.5f)
         assertTrue("AC layer should be energized", grid.acCells.max() > 0.5f)
 
-        // Sweep right and up using linear accel + gyro
         repeat(20) { grid.stepMotion(ax = 2.0f, ay = 0.8f, gx = -0.3f, gy = -0.8f, dtSec = 0.02f) }
         assertTrue("Cursor should move right of center, got ${grid.cx}", grid.cx > 0.55f)
         assertTrue("Cursor stays clamped inside [0.04, 0.96]", grid.cx in 0.04f..0.96f && grid.cy in 0.04f..0.96f)
@@ -137,14 +269,12 @@ class Phone4aCoreTest {
 
     @Test
     fun speedMathGpsFilterAndDopplerRadar() {
-        // Stationary drift (< 1.2 km/h) and poor accuracy (> 35 m) are suppressed to 0
         assertEquals(0f, SpeedMath.filterGpsMps(0.25f, hasSpeed = true, accuracyM = 5f), 0.0001f)
         assertEquals(0f, SpeedMath.filterGpsMps(10f, hasSpeed = true, accuracyM = 48f), 0.0001f)
         assertEquals(10f, SpeedMath.filterGpsMps(10f, hasSpeed = true, accuracyM = 6f), 0.0001f)
         assertEquals(36f, SpeedMath.convert(10f, SpeedUnit.KMH), 0.05f)
         assertEquals(22.37f, SpeedMath.convert(10f, SpeedUnit.MPH), 0.05f)
 
-        // Synthetic approaching target at +1.5 m/s -> Δf = 2 * 1.5 * 18500 / 343 ≈ +161.8 Hz
         val sr = 44_100
         val n = 2048
         val fApproach = SpeedMath.CARRIER_HZ + (2.0 * 1.5 * SpeedMath.CARRIER_HZ / SpeedMath.SPEED_OF_SOUND_MPS)
@@ -156,7 +286,6 @@ class Phone4aCoreTest {
         val estApproach = SpeedMath.estimateDopplerMps(pcmApproach, sr)
         assertTrue("Expected approaching ~+1.5 m/s, got $estApproach", abs(estApproach - 1.5) < 0.22)
 
-        // Synthetic receding target at -2.0 m/s -> Δf ≈ -215.7 Hz
         val fRecede = SpeedMath.CARRIER_HZ - (2.0 * 2.0 * SpeedMath.CARRIER_HZ / SpeedMath.SPEED_OF_SOUND_MPS)
         val pcmRecede = ShortArray(n) { i ->
             val carrier = 0.25 * kotlin.math.sin(2.0 * Math.PI * SpeedMath.CARRIER_HZ * i / sr)
@@ -166,5 +295,9 @@ class Phone4aCoreTest {
         val estRecede = SpeedMath.estimateDopplerMps(pcmRecede, sr)
         assertTrue("Expected receding ~-2.0 m/s, got $estRecede", abs(estRecede - (-2.0)) < 0.22)
     }
+
+    private fun <T> List<T>.startsWithPrefix(prefix: List<T>): Boolean =
+        size >= prefix.size && subList(0, prefix.size) == prefix
 }
+
 

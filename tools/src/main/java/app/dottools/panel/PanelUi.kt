@@ -6,7 +6,6 @@ import android.os.Build
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -37,18 +36,13 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -60,24 +54,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -119,7 +109,7 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-/** What the two overlay windows can ask the service to do. */
+/** What the two non-modal overlay windows can ask the service to do. */
 interface PanelActions {
     fun handleDown(y: Float)
     fun handleMove(y: Float)
@@ -137,6 +127,7 @@ interface PanelActions {
     fun peekMiniTool(tool: ToolId, from: ShelfMode)
     fun pick(tool: ToolId)
     fun toggleSwitcher()
+    fun setFocusable(focusable: Boolean)
     fun openTool(tool: ToolId)
     fun openSettings()
     fun launchDotPdfScan()
@@ -288,8 +279,9 @@ fun HandleUi(state: PanelState, actions: PanelActions) {
 }
 
 /**
- * Refined Edge Shelf: Compact Pill <-> Compact Mini-Tool Card <-> Expanded Drawer.
- * All customization lives in Settings -> Edge Shelf (`PanelSettingsScreen`).
+ * Non-modal Edge Shelf wrapped strictly to its own bounds (`WRAP_CONTENT x WRAP_CONTENT` window).
+ * Zero full-screen scrim and zero global drag interceptor so sliders, dials, and buttons inside
+ * compact mini-tools work with 100% precision. Taps outside pass straight through and dismiss.
  */
 @Composable
 fun PanelUi(state: PanelState, actions: PanelActions) {
@@ -297,140 +289,69 @@ fun PanelUi(state: PanelState, actions: PanelActions) {
         val cfg by Settings.panel.collectAsState()
         val density = LocalDensity.current
         val right = cfg.side == Side.RIGHT
-        val safe = WindowInsets.safeDrawing.asPaddingValues()
         val tall = state.shelfMode == ShelfMode.TOOL && state.tool in cfg.tall
-        var card by remember { mutableStateOf(Rect.Zero) }
 
-        BoxWithConstraints(
+        val maxAvailW = (state.screenWidthDp - 24f).coerceAtLeast(244f).dp
+        val maxAvailH = (state.screenHeightDp - 80f).coerceAtLeast(260f).dp
+        val isCompact = state.shelfMode == ShelfMode.COMPACT
+
+        val targetW = if (isCompact) {
+            62.dp
+        } else {
+            minOf(cfg.width.dp, maxAvailW).coerceAtLeast(244.dp)
+        }
+        val compactSlotsH = (cfg.quickSlots.size.coerceIn(2, 5) * 54 + 54).dp
+        val targetH = when {
+            isCompact -> minOf(compactSlotsH, maxAvailH)
+            tall -> maxAvailH
+            else -> minOf(maxOf(cfg.height.dp, 388.dp), maxAvailH).coerceAtLeast(260.dp)
+        }
+
+        val grow = spring<Dp>(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow)
+        val settle = spring<Dp>(dampingRatio = 1f, stiffness = 440f)
+        val w by animateDpAsState(targetW, grow, label = "w")
+        val h by animateDpAsState(targetH, grow, label = "h")
+        val edgeCornerRaw by animateDpAsState(if (tall) 0.dp else if (isCompact) 30.dp else 22.dp, settle, label = "corner")
+        val edgeCorner = edgeCornerRaw.coerceAtLeast(0.dp)
+
+        val shape = if (isCompact) {
+            CompactPillShape
+        } else if (right) {
+            RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp, topEnd = edgeCorner, bottomEnd = edgeCorner)
+        } else {
+            RoundedCornerShape(topStart = edgeCorner, bottomStart = edgeCorner, topEnd = 22.dp, bottomEnd = 22.dp)
+        }
+        val shift = with(density) { (w + 16.dp).toPx() } * (if (right) 1f else -1f)
+
+        Box(
             Modifier
-                .fillMaxSize()
-                .pointerInput(right) {
-                    val outward = if (right) 1f else -1f
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        val inCard = card.contains(down.position)
-                        val tracker = VelocityTracker()
-                        tracker.addPointerInputChange(down)
-                        val slop = viewConfiguration.touchSlop
-                        var dragging = false
-                        var gaveUp = false
-                        while (true) {
-                            val ev = awaitPointerEvent()
-                            val c = ev.changes.firstOrNull { it.id == down.id } ?: break
-                            tracker.addPointerInputChange(c)
-                            if (!c.pressed) {
-                                when {
-                                    dragging -> {
-                                        val dxEnd = (c.position.x - down.position.x) * outward
-                                        actions.panelDrag(dxEnd)
-                                        actions.panelRelease(flingSpeed(tracker.calculateVelocity().x * outward, dxEnd, c.uptimeMillis - down.uptimeMillis))
-                                    }
-                                    !inCard && !gaveUp -> actions.close()
-                                }
-                                break
-                            }
-                            if (!dragging && !gaveUp) {
-                                val dx = c.position.x - down.position.x
-                                val dy = c.position.y - down.position.y
-                                when {
-                                    c.isConsumed -> gaveUp = true
-                                    abs(dx) > slop && abs(dx) > abs(dy) * 1.2f -> {
-                                        dragging = true
-                                        state.switcherOpen = false
-                                        actions.panelDragStart()
-                                    }
-                                    abs(dy) > slop && inCard -> gaveUp = true
-                                }
-                            }
-                            if (dragging) {
-                                actions.panelDrag((c.position.x - down.position.x) * outward)
-                                c.consume()
-                            }
-                        }
-                    }
-                },
+                .size(w, h)
+                .graphicsLayer {
+                    val pr = state.progress.floatValue
+                    val c = pr.coerceIn(0f, 1f)
+                    translationX = (1f - pr) * shift
+                    alpha = (c * 1.7f).coerceAtMost(1f)
+                    val s = 0.95f + 0.05f * c
+                    scaleX = s
+                    scaleY = s
+                    transformOrigin = TransformOrigin(if (right) 1f else 0f, 0.5f)
+                }
+                .clip(shape)
+                .background(ShelfSurface)
+                .border(1.dp, ShelfBorder, shape),
         ) {
-            val safeTop = maxOf(safe.calculateTopPadding(), 28.dp)
-            val safeBottom = maxOf(safe.calculateBottomPadding(), 20.dp)
-            val topGap = safeTop + 8.dp
-            val bottomGap = safeBottom + 8.dp
-
-            val isCompact = state.shelfMode == ShelfMode.COMPACT
-            val targetW = when {
-                isCompact -> 62.dp
-                else -> minOf(cfg.width.dp, maxWidth - 20.dp).coerceAtLeast(244.dp)
-            }
-            val compactSlotsH = (cfg.quickSlots.size.coerceIn(2, 5) * 54 + 54).dp
-            val targetH = when {
-                isCompact -> minOf(compactSlotsH, maxHeight - topGap - bottomGap)
-                tall -> maxHeight
-                else -> minOf(maxOf(cfg.height.dp, 388.dp), maxHeight - topGap - bottomGap).coerceAtLeast(260.dp)
-            }
-            val normalY = clampDp(maxHeight * cfg.handleY - targetH / 2, topGap, maxHeight - bottomGap - targetH)
-
-            val grow = spring<Dp>(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow)
-            val settle = spring<Dp>(dampingRatio = 1f, stiffness = 440f)
-            val w by animateDpAsState(targetW, grow, label = "w")
-            val h by animateDpAsState(targetH, grow, label = "h")
-            val y by animateDpAsState(if (tall) 0.dp else normalY, grow, label = "y")
-            val margin by animateDpAsState(if (tall) 0.dp else 10.dp, settle, label = "margin")
-            val edgeCornerRaw by animateDpAsState(if (tall) 0.dp else if (isCompact) 30.dp else 22.dp, settle, label = "corner")
-            val padTopRaw by animateDpAsState(if (tall) safeTop else 0.dp, settle, label = "padTop")
-            val padBottomRaw by animateDpAsState(if (tall) safeBottom else 0.dp, settle, label = "padBottom")
-            val edgeCorner = edgeCornerRaw.coerceAtLeast(0.dp)
-            val padTop = padTopRaw.coerceAtLeast(0.dp)
-            val padBottom = padBottomRaw.coerceAtLeast(0.dp)
-
-            val shape = if (isCompact) {
-                CompactPillShape
-            } else if (right) {
-                RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp, topEnd = edgeCorner, bottomEnd = edgeCorner)
-            } else {
-                RoundedCornerShape(topStart = edgeCorner, bottomStart = edgeCorner, topEnd = 22.dp, bottomEnd = 22.dp)
-            }
-            val x = if (right) maxWidth - w - margin else margin
-            val shift = with(density) { (w + 16.dp).toPx() } * (if (right) 1f else -1f)
-
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = state.progress.floatValue.coerceIn(0f, 1f) * if (isCompact) 0.22f else 0.44f }
-                    .background(Color.Black),
-            )
-
-            Box(
-                Modifier
-                    .offset(x, y)
-                    .size(w, h)
-                    .onGloballyPositioned { card = it.boundsInRoot() }
-                    .graphicsLayer {
-                        val pr = state.progress.floatValue
-                        val c = pr.coerceIn(0f, 1f)
-                        translationX = (1f - pr) * shift
-                        alpha = (c * 1.7f).coerceAtMost(1f)
-                        val s = 0.94f + 0.06f * c
-                        scaleX = s
-                        scaleY = s
-                        transformOrigin = TransformOrigin(if (right) 1f else 0f, 0.5f)
-                    }
-                    .clip(shape)
-                    .background(ShelfSurface)
-                    .border(1.dp, ShelfBorder, shape)
-                    .padding(top = padTop, bottom = padBottom),
-            ) {
-                AnimatedContent(
-                    targetState = state.shelfMode,
-                    transitionSpec = {
-                        (fadeIn(tween(150)) + scaleIn(tween(170), initialScale = 0.96f)) togetherWith
-                            (fadeOut(tween(100)) + scaleOut(tween(100), targetScale = 0.97f))
-                    },
-                    label = "shelfMode",
-                ) { mode ->
-                    when (mode) {
-                        ShelfMode.COMPACT -> CompactShelfPill(state, cfg, actions)
-                        ShelfMode.EXPANDED -> ExpandedShelfDrawer(cfg, actions)
-                        ShelfMode.TOOL -> ToolShelfView(state, cfg.tools, cfg.tall, right, actions)
-                    }
+            AnimatedContent(
+                targetState = state.shelfMode,
+                transitionSpec = {
+                    (fadeIn(tween(150)) + scaleIn(tween(160), initialScale = 0.96f)) togetherWith
+                        (fadeOut(tween(100)) + scaleOut(tween(100), targetScale = 0.97f))
+                },
+                label = "shelfMode",
+            ) { mode ->
+                when (mode) {
+                    ShelfMode.COMPACT -> CompactShelfPill(state, cfg, actions)
+                    ShelfMode.EXPANDED -> ExpandedShelfDrawer(cfg, actions)
+                    ShelfMode.TOOL -> ToolShelfView(state, cfg.tools, cfg.tall, right, actions)
                 }
             }
         }
@@ -439,8 +360,8 @@ fun PanelUi(state: PanelState, actions: PanelActions) {
 
 /**
  * State 1: Slim floating #000000 quick pill.
- * Tap runs primary quick action (instant Torch toggle, Scan, Buzzer, Glyph, or opens tool).
- * Long-press any tool slot opens its Compact Mini-Tool Card right on the edge.
+ * Single tap stays strictly inside the shelf (instant Torch/Buzzer/Glyph/Scan or compact mini-tool).
+ * NEVER launches the full app on a single tap.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -519,10 +440,7 @@ private fun triggerQuickSlotTap(slot: QuickSlot, view: android.view.View, action
                 Haptics.play(view, Touch.CLICK)
                 Torch.toggle()
             }
-            else -> {
-                Haptics.play(view, Touch.DETENT)
-                actions.openTool(slot.id)
-            }
+            else -> actions.peekMiniTool(slot.id, ShelfMode.COMPACT)
         }
         is QuickSlot.Action -> when (slot.action) {
             QuickAction.SCAN -> actions.launchDotPdfScan()
@@ -551,7 +469,8 @@ private fun triggerQuickSlotPeek(slot: QuickSlot, actions: PanelActions) {
 
 /**
  * State 2: Clean #000000 hardware drawer with symmetric breathing room.
- * Tap any tool to open in Dot Tools; long-press any tool to open its Compact Mini-Tool Card.
+ * Single tap (or long-press) on any tool stays inside the shelf by opening its compact mini-tool card.
+ * Full app launches ONLY via the subtle Settings gear or the mini-tool header's Expand icon.
  */
 @Composable
 private fun ExpandedShelfDrawer(cfg: PanelConfig, actions: PanelActions) {
@@ -576,7 +495,7 @@ private fun ExpandedShelfDrawer(cfg: PanelConfig, actions: PanelActions) {
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(12.dp),
+            .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         // Minimal header: optional telemetry + subtle Settings gear dot + Collapse dot
@@ -662,22 +581,18 @@ private fun ExpandedShelfDrawer(cfg: PanelConfig, actions: PanelActions) {
             }
         }
 
-        // Subtle divider before tool grid when modules are visible
         if (cfg.showGlyphStrip || cfg.showActionRow) {
             Box(Modifier.fillMaxWidth().height(1.dp).background(ShelfBorder))
         }
 
-        // 2xN Pinned Tools Grid: tap opens tool; long-press opens compact Mini-Tool Card right on the edge
+        // 2xN Pinned Tools Grid: tap or long-press opens Compact Mini-Tool Card inside the shelf
         cfg.tools.chunked(2).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { t ->
                     ShelfToolTile(
                         tool = t,
                         modifier = Modifier.weight(1f),
-                        onClick = {
-                            Haptics.play(view, Touch.DETENT)
-                            actions.openTool(t)
-                        },
+                        onClick = { actions.peekMiniTool(t, ShelfMode.EXPANDED) },
                         onLongClick = { actions.peekMiniTool(t, ShelfMode.EXPANDED) },
                     )
                 }
@@ -711,8 +626,9 @@ private fun ShelfToolTile(
 }
 
 /**
- * State 3: Compact Mini-Tool Card anchored to the edge (launched via long-press on any tool icon).
- * Header provides a clean back-to-shelf dot, switcher pill, and expand-to-full-app dot.
+ * State 3: Compact Mini-Tool Card anchored to the edge.
+ * Uses direct `key(state.tool)` switching (no overlapping Crossfade) so hardware streams
+ * (AudioRecord, AudioTrack, SensorManager, LocationManager) dispose IMMEDIATELY on tool change.
  */
 @Composable
 private fun ToolShelfView(
@@ -726,8 +642,8 @@ private fun ToolShelfView(
     Column(Modifier.fillMaxSize()) {
         AnimatedVisibility(
             !tall,
-            enter = expandVertically(barSpec) + fadeIn(tween(180)),
-            exit = shrinkVertically(barSpec) + fadeOut(tween(120)),
+            enter = expandVertically(barSpec) + fadeIn(tween(160)),
+            exit = shrinkVertically(barSpec) + fadeOut(tween(110)),
         ) {
             Column {
                 MiniToolHeader(state, tools, actions)
@@ -735,8 +651,8 @@ private fun ToolShelfView(
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            Crossfade(state.tool, animationSpec = tween(180), label = "tool") { t ->
-                PanelTool(t, right, t in tallSet, actions)
+            key(state.tool) {
+                PanelTool(state.tool, right, state.tool in tallSet, actions)
             }
             FloatingSwitcher(tall, right, state, tools, actions)
             SwitcherOverlay(state, tools, actions)
@@ -745,8 +661,6 @@ private fun ToolShelfView(
 }
 
 private val barSpec = spring<androidx.compose.ui.unit.IntSize>(dampingRatio = 1f, stiffness = 420f)
-
-private fun clampDp(v: Dp, lo: Dp, hi: Dp): Dp = if (hi < lo) lo else v.coerceIn(lo, hi)
 
 private fun flingSpeed(tracked: Float, distance: Float, durationMs: Long): Float {
     if (abs(tracked) > 50f || durationMs <= 0L || durationMs > 350L) return tracked
@@ -788,7 +702,7 @@ private fun MiniToolHeader(state: PanelState, tools: List<ToolId>, actions: Pane
         ) {
             Icon(Icons.Back, "Back to shelf", tint = ShelfInk, modifier = Modifier.size(15.dp))
         }
-        // Compact tool pill + switcher
+        // Compact tool pill + horizontal swipe switcher
         Row(
             Modifier
                 .weight(1f)
@@ -805,7 +719,7 @@ private fun MiniToolHeader(state: PanelState, tools: List<ToolId>, actions: Pane
             Label(state.tool.title, Modifier.weight(1f), color = ShelfInk, size = 10.sp)
             Icon(Icons.Chevron, null, tint = ShelfMuted, modifier = Modifier.size(13.dp).rotate(rot))
         }
-        // Expand-to-full-app micro-dot
+        // Expand-to-full-app micro-dot (ONLY explicit path to launch MainActivity from mini-tool)
         Box(
             Modifier
                 .size(34.dp)
@@ -869,7 +783,7 @@ private fun SwitcherOverlay(state: PanelState, tools: List<ToolId>, actions: Pan
                             tool = t,
                             modifier = Modifier.weight(1f),
                             onClick = { actions.pick(t) },
-                            onLongClick = { actions.openTool(t) },
+                            onLongClick = { actions.pick(t) },
                         )
                     }
                     if (row.size == 1) Spacer(Modifier.weight(1f))
@@ -879,29 +793,62 @@ private fun SwitcherOverlay(state: PanelState, tools: List<ToolId>, actions: Pan
     }
 }
 
+/**
+ * Safe Overlay Guard for Service context (`env.compact == true`):
+ *  - CameraX tools (`LOUPE`, `CHROMA`) render a clean compact dot-card with `OPEN` instead of
+ *    binding CameraX inside a Service overlay.
+ *  - Permission-gated tools (`GPS`, `TRAIL`, `SOUND`, `TUNER`, `SPECTRUM`, `SPEED`) verify
+ *    runtime permissions + Android 11+ foreground service types BEFORE starting hardware streams.
+ */
 @Composable
 private fun PanelTool(t: ToolId, right: Boolean, tall: Boolean, actions: PanelActions) {
     val live by PanelService.liveTypes.collectAsState()
-    val location = rememberGranted(Manifest.permission.ACCESS_FINE_LOCATION)
-    val mic = rememberGranted(Manifest.permission.RECORD_AUDIO)
-    val asleep = Build.VERSION.SDK_INT >= 30 && when (t) {
-        ToolId.GPS -> location && (live and ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) == 0
-        ToolId.SOUND, ToolId.TUNER, ToolId.SPECTRUM -> mic && (live and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) == 0
-        ToolId.SPEED -> (location && (live and ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) == 0) &&
-            (mic && (live and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) == 0)
-        else -> false
-    }
-    if (asleep) {
-        Column(
-            Modifier.fillMaxSize().padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Label(t.title, color = ShelfInk)
-            DotButton("OPEN APP", primary = true) { actions.openTool(t) }
-        }
+    val locationGranted = rememberGranted(Manifest.permission.ACCESS_FINE_LOCATION)
+    val micGranted = rememberGranted(Manifest.permission.RECORD_AUDIO)
+
+    // Never bind CameraX inside a Service overlay context
+    if (t == ToolId.LOUPE || t == ToolId.CHROMA) {
+        CompactOverlayGuardCard(
+            tool = t,
+            badge = "CAMERA",
+            actionLabel = "OPEN",
+            onAction = { actions.openTool(t) },
+        )
         return
     }
+
+    val needsLocation = t == ToolId.GPS || t == ToolId.TRAIL
+    val needsMic = t == ToolId.SOUND || t == ToolId.TUNER || t == ToolId.SPECTRUM
+    val locationAsleep = Build.VERSION.SDK_INT >= 30 && locationGranted && (live and ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) == 0
+    val micAsleep = Build.VERSION.SDK_INT >= 30 && micGranted && (live and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) == 0
+
+    when {
+        needsLocation && !locationGranted -> {
+            CompactOverlayGuardCard(t, badge = "LOCATION", actionLabel = "GRANT") { actions.openTool(t) }
+            return
+        }
+        needsLocation && locationAsleep -> {
+            CompactOverlayGuardCard(t, badge = "GPS SLEEP", actionLabel = "OPEN") { actions.openTool(t) }
+            return
+        }
+        needsMic && !micGranted -> {
+            CompactOverlayGuardCard(t, badge = "MICROPHONE", actionLabel = "GRANT") { actions.openTool(t) }
+            return
+        }
+        needsMic && micAsleep -> {
+            CompactOverlayGuardCard(t, badge = "MIC SLEEP", actionLabel = "OPEN") { actions.openTool(t) }
+            return
+        }
+        t == ToolId.SPEED && !locationGranted && !micGranted -> {
+            CompactOverlayGuardCard(t, badge = "GPS · MIC", actionLabel = "GRANT") { actions.openTool(t) }
+            return
+        }
+        t == ToolId.SPEED && locationAsleep && micAsleep -> {
+            CompactOverlayGuardCard(t, badge = "SLEEP", actionLabel = "OPEN") { actions.openTool(t) }
+            return
+        }
+    }
+
     val env = remember(right, t) {
         ToolEnv(
             compact = true,
@@ -913,4 +860,32 @@ private fun PanelTool(t: ToolId, right: Boolean, tall: Boolean, actions: PanelAc
     }
     val clearance = if (tall && t != ToolId.RULER) 52.dp else 0.dp
     ToolContent(t, env, Modifier.padding(top = clearance))
+}
+
+@Composable
+private fun CompactOverlayGuardCard(
+    tool: ToolId,
+    badge: String,
+    actionLabel: String,
+    onAction: () -> Unit,
+) {
+    val p = LocalPalette.current
+    Column(
+        Modifier.fillMaxSize().padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier
+                .size(52.dp)
+                .clip(CircleShape)
+                .background(ShelfTileBg)
+                .border(1.dp, ShelfBorder, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.of(tool), tool.title, tint = p.accent, modifier = Modifier.size(22.dp))
+        }
+        Label(badge, color = ShelfMuted, size = 10.sp)
+        DotButton(actionLabel, Modifier.fillMaxWidth(0.76f), primary = true, touch = Touch.CONFIRM, onClick = onAction)
+    }
 }

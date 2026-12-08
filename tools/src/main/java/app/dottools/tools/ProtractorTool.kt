@@ -179,6 +179,26 @@ fun ProtractorTool(env: ToolEnv) {
                 }
             }
         } else {
+            if (env.compact) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1.15f)
+                        .clip(cardShape())
+                        .background(p.surface),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Label("CAMERA", color = p.muted)
+                        DotButton("OPEN", primary = true, touch = Touch.CONFIRM) { env.openInApp() }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                return
+            }
             val camGranted = rememberGranted(Manifest.permission.CAMERA)
             if (!camGranted) {
                 NeedsPermission("CAMERA", env, arrayOf(Manifest.permission.CAMERA))

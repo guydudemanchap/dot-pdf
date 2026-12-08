@@ -161,6 +161,81 @@ data class PanelConfig(
     val layoutLocked: Boolean = false,
 )
 
+internal fun migratePanelConfig(
+    version: Int,
+    enabled: Boolean = PanelConfig().enabled,
+    sideRaw: String? = null,
+    handleY: Float = PanelConfig().handleY,
+    handleLength: Int = PanelConfig().handleLength,
+    thicknessRaw: String? = null,
+    idleAlpha: Float = PanelConfig().idleAlpha,
+    width: Int = PanelConfig().width,
+    height: Int = PanelConfig().height,
+    toolsRaw: String? = null,
+    lastToolRaw: String? = null,
+    hideInLandscape: Boolean = PanelConfig().hideInLandscape,
+    touchTick: Boolean = PanelConfig().touchTick,
+    holdForTorch: Boolean = PanelConfig().holdForTorch,
+    tallRaw: String? = null,
+    openModeRaw: String? = null,
+    quickSlotsRaw: String? = null,
+    showTelemetry: Boolean = PanelConfig().showTelemetry,
+    showGlyphStrip: Boolean = PanelConfig().showGlyphStrip,
+    showActionRow: Boolean = PanelConfig().showActionRow,
+    layoutLocked: Boolean = PanelConfig().layoutLocked,
+): PanelConfig {
+    val d = PanelConfig()
+    val saved = toolsRaw
+        ?.split(',')
+        ?.mapNotNull { s -> ToolId.entries.firstOrNull { it.name == s.trim() } }
+        ?.distinct()
+        ?.takeIf { it.isNotEmpty() }
+    val tools = when {
+        saved == null -> d.tools
+        version < 2 -> saved + ToolId.roundTwo.filter { it !in saved }
+        else -> saved
+    }
+    val savedTall = tallRaw
+        ?.split(',')
+        ?.mapNotNull { s -> ToolId.entries.firstOrNull { it.name == s.trim() } }
+        ?.toSet()
+        ?.takeIf { it.isNotEmpty() || tallRaw.isEmpty() }
+    val tall = when {
+        savedTall == null -> d.tall
+        version < 2 -> savedTall + ToolId.CONVERTER
+        else -> savedTall
+    }
+    val quickSlots = quickSlotsRaw
+        ?.split(',')
+        ?.mapNotNull { QuickSlot.decode(it.trim()) }
+        ?.takeIf { it.size in 2..5 }
+        ?: d.quickSlots
+    fun <T : Enum<T>> parseEnum(raw: String?, values: List<T>, fallback: T): T =
+        values.firstOrNull { it.name == raw } ?: fallback
+    return PanelConfig(
+        enabled = enabled,
+        side = parseEnum(sideRaw, Side.entries, d.side),
+        handleY = handleY.takeIf { it.isFinite() }?.coerceIn(0.05f, 0.95f) ?: d.handleY,
+        handleLength = handleLength.coerceIn(60, 200),
+        thickness = parseEnum(thicknessRaw, Thickness.entries, d.thickness),
+        idleAlpha = idleAlpha.takeIf { it.isFinite() }?.coerceIn(0.05f, 1.0f) ?: d.idleAlpha,
+        width = width.coerceIn(220, 420),
+        height = height.coerceIn(260, 640),
+        tools = tools,
+        lastTool = parseEnum(lastToolRaw, ToolId.entries, d.lastTool),
+        hideInLandscape = hideInLandscape,
+        touchTick = touchTick,
+        holdForTorch = holdForTorch,
+        tall = tall,
+        openMode = parseEnum(openModeRaw, ShelfOpenMode.entries, d.openMode),
+        quickSlots = quickSlots,
+        showTelemetry = showTelemetry,
+        showGlyphStrip = showGlyphStrip,
+        showActionRow = showActionRow,
+        layoutLocked = layoutLocked,
+    )
+}
+
 data class Place(val name: String, val lat: Double, val lon: Double, val time: Long)
 
 inline fun <reified E : Enum<E>> enumOr(name: String?, fallback: E): E =
@@ -203,70 +278,42 @@ object Settings {
             fullScreenTools = p.getBoolean("fullScreenTools", false),
             feel = enumOr(p.getString("feel", null), Feel.FULL),
         )
-        val d = PanelConfig()
-        val saved = p.getString("p.tools", null)
-            ?.split(',')
-            ?.mapNotNull { s -> ToolId.entries.firstOrNull { it.name == s } }
-            ?.takeIf { it.isNotEmpty() }
         val version = p.getInt("p.version", 0)
-        // A panel set up before round two gets the new tools added at the end, once.
-        val tools = when {
-            saved == null -> d.tools
-            version < 2 -> saved + ToolId.roundTwo.filter { it !in saved }
-            else -> saved
-        }
-        val savedTall = p.getString("p.tall", null)
-            ?.split(',')
-            ?.mapNotNull { s -> ToolId.entries.firstOrNull { it.name == s } }
-            ?.toSet()
-        val tall = when {
-            savedTall == null -> d.tall
-            version < 2 -> savedTall + ToolId.CONVERTER
-            else -> savedTall
-        }
-        val savedQuick = p.getString("p.quickSlots", null)
-            ?.split(',')
-            ?.mapNotNull { QuickSlot.decode(it) }
-            ?.takeIf { it.size in 2..5 }
-            ?: d.quickSlots
-        val openMode = enumOr(p.getString("p.openMode", null), d.openMode)
-        val showTelemetry = p.getBoolean("p.showTelemetry", d.showTelemetry)
-        val showGlyphStrip = p.getBoolean("p.showGlyphStrip", d.showGlyphStrip)
-        val showActionRow = p.getBoolean("p.showActionRow", d.showActionRow)
-        val layoutLocked = p.getBoolean("p.layoutLocked", d.layoutLocked)
-        panel.value = PanelConfig(
-            enabled = p.getBoolean("p.enabled", d.enabled),
-            side = enumOr(p.getString("p.side", null), d.side),
-            handleY = p.getFloat("p.handleY", d.handleY),
-            handleLength = p.getInt("p.handleLength", d.handleLength),
-            thickness = enumOr(p.getString("p.thickness", null), d.thickness),
-            idleAlpha = p.getFloat("p.idleAlpha", d.idleAlpha),
-            width = p.getInt("p.width", d.width),
-            height = p.getInt("p.height", d.height),
-            tools = tools,
-            lastTool = enumOr(p.getString("p.lastTool", null), d.lastTool),
-            hideInLandscape = p.getBoolean("p.hideLandscape", d.hideInLandscape),
-            touchTick = p.getBoolean("p.touchTick", d.touchTick),
-            holdForTorch = p.getBoolean("p.holdTorch", d.holdForTorch),
-            tall = tall,
-            openMode = openMode,
-            quickSlots = savedQuick,
-            showTelemetry = showTelemetry,
-            showGlyphStrip = showGlyphStrip,
-            showActionRow = showActionRow,
-            layoutLocked = layoutLocked,
+        val migrated = migratePanelConfig(
+            version = version,
+            enabled = p.getBoolean("p.enabled", PanelConfig().enabled),
+            sideRaw = p.getString("p.side", null),
+            handleY = p.getFloat("p.handleY", PanelConfig().handleY),
+            handleLength = p.getInt("p.handleLength", PanelConfig().handleLength),
+            thicknessRaw = p.getString("p.thickness", null),
+            idleAlpha = p.getFloat("p.idleAlpha", PanelConfig().idleAlpha),
+            width = p.getInt("p.width", PanelConfig().width),
+            height = p.getInt("p.height", PanelConfig().height),
+            toolsRaw = p.getString("p.tools", null),
+            lastToolRaw = p.getString("p.lastTool", null),
+            hideInLandscape = p.getBoolean("p.hideLandscape", PanelConfig().hideInLandscape),
+            touchTick = p.getBoolean("p.touchTick", PanelConfig().touchTick),
+            holdForTorch = p.getBoolean("p.holdTorch", PanelConfig().holdForTorch),
+            tallRaw = p.getString("p.tall", null),
+            openModeRaw = p.getString("p.openMode", null),
+            quickSlotsRaw = p.getString("p.quickSlots", null),
+            showTelemetry = p.getBoolean("p.showTelemetry", PanelConfig().showTelemetry),
+            showGlyphStrip = p.getBoolean("p.showGlyphStrip", PanelConfig().showGlyphStrip),
+            showActionRow = p.getBoolean("p.showActionRow", PanelConfig().showActionRow),
+            layoutLocked = p.getBoolean("p.layoutLocked", PanelConfig().layoutLocked),
         )
+        panel.value = migrated
         if (version < 3) {
             p.edit()
                 .putInt("p.version", 3)
-                .putString("p.tools", tools.joinToString(",") { it.name })
-                .putString("p.tall", tall.joinToString(",") { it.name })
-                .putString("p.openMode", openMode.name)
-                .putString("p.quickSlots", savedQuick.joinToString(",") { it.encode() })
-                .putBoolean("p.showTelemetry", showTelemetry)
-                .putBoolean("p.showGlyphStrip", showGlyphStrip)
-                .putBoolean("p.showActionRow", showActionRow)
-                .putBoolean("p.layoutLocked", layoutLocked)
+                .putString("p.tools", migrated.tools.joinToString(",") { it.name })
+                .putString("p.tall", migrated.tall.joinToString(",") { it.name })
+                .putString("p.openMode", migrated.openMode.name)
+                .putString("p.quickSlots", migrated.quickSlots.joinToString(",") { it.encode() })
+                .putBoolean("p.showTelemetry", migrated.showTelemetry)
+                .putBoolean("p.showGlyphStrip", migrated.showGlyphStrip)
+                .putBoolean("p.showActionRow", migrated.showActionRow)
+                .putBoolean("p.layoutLocked", migrated.layoutLocked)
                 .apply()
         }
         counter.value = p.getInt("counter", 0)

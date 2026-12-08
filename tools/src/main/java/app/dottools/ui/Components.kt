@@ -202,7 +202,13 @@ fun DotSwitch(checked: Boolean, description: String, onChange: (Boolean) -> Unit
             .semantics { contentDescription = description }
             .padding(4.dp),
     ) {
-        Box(Modifier.offset(x = x).size(20.dp).clip(CircleShape).background(if (checked) p.onAccent else p.muted))
+        Box(
+            Modifier
+                .offset { androidx.compose.ui.unit.IntOffset(x.roundToPx(), 0) }
+                .size(20.dp)
+                .clip(CircleShape)
+                .background(if (checked) p.onAccent else p.muted),
+        )
     }
 }
 
@@ -298,12 +304,12 @@ fun ScreenHeader(
     dimLeading: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
-    val leadAlpha by animateFloatAsState(if (dimLeading) 0.30f else 1f, tween(180), label = "headDim")
+    val leadAlpha by animateFloatAsState(if (dimLeading) 0.55f else 1f, tween(180), label = "headDim")
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconTap(Icons.Back, "Back", modifier = Modifier.alpha(leadAlpha), onClick = { if (!dimLeading) onBack() })
+        IconTap(Icons.Back, "Back", modifier = Modifier.alpha(leadAlpha), onClick = onBack)
         Box(Modifier.weight(1f).alpha(leadAlpha), contentAlignment = Alignment.Center) {
             Label(title, color = LocalPalette.current.fg, size = 12.sp)
         }

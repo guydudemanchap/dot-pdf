@@ -128,11 +128,11 @@ fun PingTool(env: ToolEnv) {
     LaunchedEffect(target, running) {
         while (running) {
             rf = readRf(context)
-            val ms = tcpPingMs(target.host, target.port)
+            val ms = if (rf.transport == "OFFLINE") -1 else tcpPingMs(target.host, target.port)
             sent++
             if (ms < 0) {
                 lost++
-                Haptics.play(view, Touch.REJECT)
+                if (rf.transport != "OFFLINE") Haptics.play(view, Touch.REJECT)
             }
             samples.add(ms)
             if (samples.size > 32) samples.removeAt(0)

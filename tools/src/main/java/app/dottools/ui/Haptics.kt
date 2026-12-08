@@ -52,6 +52,7 @@ object Haptics {
         Touch.PRESS -> HapticFeedbackConstants.LONG_PRESS
     }
 
+    @android.annotation.SuppressLint("WrongConstant")
     private fun composition(context: Context, t: Touch): Boolean {
         if (Build.VERSION.SDK_INT < 30) return false
         val vib = vibrator(context) ?: return false

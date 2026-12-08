@@ -152,7 +152,7 @@ internal fun Viewer(list: List<Chamber.Item>, startId: String, onBack: () -> Uni
 
     // The viewer turns with the phone, so photos and videos can go sideways. The rest of the
     // app stays upright: the compass and level are made for it.
-    val activity = LocalContext.current as? Activity
+    val activity = androidx.activity.compose.LocalActivity.current
     DisposableEffect(activity) {
         if (activity == null) return@DisposableEffect onDispose { }
         val before = activity.requestedOrientation

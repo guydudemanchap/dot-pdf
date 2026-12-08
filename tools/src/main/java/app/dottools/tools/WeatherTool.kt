@@ -332,21 +332,22 @@ fun WeatherTool(env: ToolEnv) {
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // City search / GPS refresh bar
-        Card {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.weight(1f)) {
-                    if (cityQuery.isEmpty()) Label(snapshot?.place ?: "CITY", color = p.muted)
-                    BasicTextField(
-                        value = cityQuery,
-                        onValueChange = { cityQuery = it },
-                        singleLine = true,
-                        textStyle = TextStyle(color = p.fg, fontSize = 15.sp),
-                        cursorBrush = SolidColor(p.accent),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                DotButton("GO", touch = Touch.CONFIRM) {
+        // City search bar (full app only; compact overlay stays non-focusable and uses GPS/cache)
+        if (!env.compact) {
+            Card {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.weight(1f)) {
+                        if (cityQuery.isEmpty()) Label(snapshot?.place ?: "CITY", color = p.muted)
+                        BasicTextField(
+                            value = cityQuery,
+                            onValueChange = { cityQuery = it },
+                            singleLine = true,
+                            textStyle = TextStyle(color = p.fg, fontSize = 15.sp),
+                            cursorBrush = SolidColor(p.accent),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    DotButton("GO", touch = Touch.CONFIRM) {
                     val q = cityQuery.trim()
                     if (q.isNotEmpty()) {
                         scope.launch {
@@ -379,6 +380,7 @@ fun WeatherTool(env: ToolEnv) {
                     }
                 }
             }
+        }
         }
 
         val s = snapshot

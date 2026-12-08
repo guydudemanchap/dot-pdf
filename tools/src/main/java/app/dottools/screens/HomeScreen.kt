@@ -280,7 +280,7 @@ private fun ToolTile(id: ToolId, tonal: Boolean, onClick: () -> Unit) {
             val w = watts
             TileShell(id, false, tonal, shape, interaction, press, onClick) {
                 Row(verticalAlignment = Alignment.Bottom) {
-                    Num(w?.let { String.format("%.1f", abs(it)) } ?: "—", 30.sp, color = if (w != null && w > 0.3f) p.fg else p.muted)
+                    Num(w?.let { String.format(java.util.Locale.US, "%.1f", abs(it)) } ?: "—", 30.sp, color = if (w != null && w > 0.3f) p.fg else p.muted)
                     Spacer(Modifier.width(4.dp))
                     Label("W", Modifier.padding(bottom = 5.dp))
                 }
