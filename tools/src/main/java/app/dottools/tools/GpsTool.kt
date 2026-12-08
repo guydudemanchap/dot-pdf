@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.dottools.data.Place
@@ -39,7 +40,9 @@ import app.dottools.sensors.rememberLocation
 import app.dottools.sensors.rememberSky
 import app.dottools.ui.Card
 import app.dottools.ui.DotButton
+import app.dottools.ui.DotLockShockwave
 import app.dottools.ui.Hairline
+import app.dottools.ui.Haptics
 import app.dottools.ui.IconTap
 import app.dottools.ui.Icons
 import app.dottools.ui.Label
@@ -56,7 +59,7 @@ fun GpsTool(env: ToolEnv) {
     val fine = rememberGranted(Manifest.permission.ACCESS_FINE_LOCATION)
     if (!fine) {
         NeedsPermission(
-            "GPS needs precise location to show where you are and how many satellites it can see.",
+            "LOCATION",
             env,
             arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
         )
@@ -64,11 +67,22 @@ fun GpsTool(env: ToolEnv) {
     }
     val p = LocalPalette.current
     val context = LocalContext.current
+    val view = LocalView.current
     val loc by rememberLocation(active = true)
     val sky by rememberSky(active = true)
     val places by Settings.places.collectAsState()
     var note by remember { mutableStateOf<String?>(null) }
     var noteKey by remember { mutableIntStateOf(0) }
+    var fixPulse by remember { mutableIntStateOf(0) }
+    var hadFix by remember { mutableStateOf(false) }
+
+    LaunchedEffect(loc != null) {
+        if (loc != null && !hadFix) {
+            hadFix = true
+            fixPulse++
+            Haptics.play(view, Touch.CONFIRM)
+        }
+    }
     LaunchedEffect(noteKey) {
         if (note != null) {
             delay(1800)
@@ -89,7 +103,7 @@ fun GpsTool(env: ToolEnv) {
     fun copy() {
         val text = plain ?: return
         context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Location", text))
-        say("Copied")
+        say("COPIED")
     }
 
     fun share() {
@@ -110,12 +124,12 @@ fun GpsTool(env: ToolEnv) {
         while ("Spot $n" in existing) n++
         val name = "Spot $n"
         Settings.addPlace(Place(name, h.latitude, h.longitude, System.currentTimeMillis()))
-        say("Saved as $name")
+        say(name.uppercase())
     }
 
     val status = when {
-        here == null -> "FINDING YOU"
-        else -> "±${here.accuracy.roundToInt()} M · $used OF ${sky.size} SATELLITES"
+        here == null -> "SEARCHING"
+        else -> "±${here.accuracy.roundToInt()} M · $used/${sky.size} SAT"
     }
 
     if (env.compact) {
@@ -147,6 +161,7 @@ fun GpsTool(env: ToolEnv) {
         }
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             SkyPlot(sky, Modifier.fillMaxWidth(0.82f))
+            DotLockShockwave(trigger = fixPulse, modifier = Modifier.matchParentSize(), color = p.accent)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Stat("ACCURACY", here?.let { "±${it.accuracy.roundToInt()}" } ?: "—", "M", Modifier.weight(1f))

@@ -61,7 +61,7 @@ fun WhistleTool(env: ToolEnv) {
     }
 
     val freqLabel = when (mode) {
-        SignalAudio.Mode.RESCUE -> "2.95 + 3.67 KHZ · 18 HZ FM"
+        SignalAudio.Mode.RESCUE -> "2.85 + 3.15 KHZ · 38 HZ"
         SignalAudio.Mode.SIREN -> "1.8 – 3.8 KHZ SWEEP"
         SignalAudio.Mode.EJECT -> "165 HZ PULSE"
         SignalAudio.Mode.PITCH -> "$a4 HZ · A4"

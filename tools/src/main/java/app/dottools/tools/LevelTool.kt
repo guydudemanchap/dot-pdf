@@ -1,6 +1,7 @@
 package app.dottools.tools
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,9 +25,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.dottools.sensors.Tilt
 import app.dottools.sensors.rememberTilt
-import app.dottools.ui.Body
-import app.dottools.ui.Card
 import app.dottools.ui.DotButton
+import app.dottools.ui.DotLockShockwave
 import app.dottools.ui.Haptics
 import app.dottools.ui.Icons
 import app.dottools.ui.Label
@@ -51,6 +51,7 @@ fun LevelTool(env: ToolEnv) {
     var zeroX by rememberSaveable { mutableFloatStateOf(0f) }
     var zeroY by rememberSaveable { mutableFloatStateOf(0f) }
     var zeroEdge by rememberSaveable { mutableFloatStateOf(0f) }
+    var lockPulse by remember { mutableIntStateOf(0) }
     val t = held ?: live
 
     val x = (t?.x ?: 0f) - zeroX
@@ -62,25 +63,32 @@ fun LevelTool(env: ToolEnv) {
     val value = if (mode == 0) flatTotal else abs(edgeDev)
     val isLevel = if (mode == 0) flatTotal < 0.4f else abs(edgeDev) < 0.3f
 
-    // A clear click when it goes level, and a soft tick for each degree on the way.
-    LaunchedEffect(isLevel, mode) { if (isLevel && held == null) Haptics.play(view, Touch.CONFIRM) }
+    // A clear click + 120 Hz shockwave when it locks level, and a soft tick for each degree on the way.
+    LaunchedEffect(isLevel, mode) {
+        if (isLevel && held == null) {
+            lockPulse++
+            Haptics.play(view, Touch.CONFIRM)
+        }
+    }
     val degreeBucket = if (value < 10f) floor(value).toInt() else 10
     val first = remember { booleanArrayOf(true) }
     LaunchedEffect(degreeBucket) { if (first[0]) first[0] = false else if (held == null && !isLevel) Haptics.play(view, Touch.TICK) }
 
     val readout = "${one(value)}°"
     val detail = if (mode == 0) {
-        "LEFT–RIGHT ${signed(x)}° · FRONT–BACK ${signed(y)}°"
+        "X ${signed(x)}° · Y ${signed(y)}°"
     } else {
-        if (abs(ref) % 180f == 0f) "EDGE TO LEVEL" else "EDGE TO PLUMB"
+        if (abs(ref) % 180f == 0f) "LEVEL" else "PLUMB"
     }
-    // The bubble floats to the high side.
     val bx = x
     val by = -y
 
     if (env.compact) {
         Column(Modifier.fillMaxSize().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (mode == 0) BubbleLevel(bx, by, isLevel, Modifier.weight(1f)) else EdgeLevel(edgeDev, isLevel, Modifier.weight(1f))
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                if (mode == 0) BubbleLevel(bx, by, isLevel, Modifier.fillMaxSize()) else EdgeLevel(edgeDev, isLevel, Modifier.fillMaxSize())
+                DotLockShockwave(trigger = lockPulse, modifier = Modifier.fillMaxSize(), color = p.accent)
+            }
             Num(readout, 44.sp, color = if (isLevel) p.accent else p.fg)
             Segmented(listOf(0 to "Flat", 1 to "Edge"), mode, Modifier.fillMaxWidth()) { mode = it }
         }
@@ -92,11 +100,14 @@ fun LevelTool(env: ToolEnv) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Segmented(listOf(0 to "Flat on a surface", 1 to "On its edge"), mode, Modifier.fillMaxWidth()) { mode = it }
-        if (mode == 0) {
-            BubbleLevel(bx, by, isLevel, Modifier.fillMaxWidth().padding(horizontal = 8.dp))
-        } else {
-            EdgeLevel(edgeDev, isLevel, Modifier.fillMaxWidth().padding(horizontal = 8.dp))
+        Segmented(listOf(0 to "Flat", 1 to "Edge"), mode, Modifier.fillMaxWidth()) { mode = it }
+        Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+            if (mode == 0) {
+                BubbleLevel(bx, by, isLevel, Modifier.fillMaxWidth())
+            } else {
+                EdgeLevel(edgeDev, isLevel, Modifier.fillMaxWidth())
+            }
+            DotLockShockwave(trigger = lockPulse, modifier = Modifier.matchParentSize(), color = p.accent)
         }
         Num(readout, 80.sp, color = if (isLevel) p.accent else p.fg)
         Label(if (held != null) "HELD · $detail" else detail)

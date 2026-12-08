@@ -96,6 +96,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.clickable
 import app.dottools.data.Rings
 import app.dottools.engine.SignalAudio
+import app.dottools.hardware.GlyphBridge
+import app.dottools.hardware.GlyphStatus
 import app.dottools.sensors.LightOutput
 import app.dottools.sensors.Torch
 import app.dottools.ui.Body
@@ -134,7 +136,7 @@ fun TorchTool(env: ToolEnv) {
 
     if (!Torch.available && output == LightOutput.FLASH) {
         Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-            Body("This phone doesn't let apps use the flash right now. Close the camera if it's open.", color = p.muted, size = 14.sp)
+            Label("FLASH BUSY", color = p.accent)
         }
         return
     }
@@ -267,7 +269,7 @@ private fun TorchFull() {
         ) {
             Spacer(Modifier.height(4.dp))
             if (usesFlash && !Torch.available) {
-                Body("This phone isn't letting apps use the flash right now. Close the camera if it's open.", Modifier.fillMaxWidth(), color = p.accent, size = 14.sp)
+                Label("FLASH BUSY", Modifier.fillMaxWidth(), color = p.accent)
             }
             PowerButton(lit, Modifier.widthIn(max = 210.dp).fillMaxWidth()) {
                 Haptics.play(view, if (lit) Touch.CLICK else Touch.CONFIRM)
@@ -275,14 +277,27 @@ private fun TorchFull() {
             }
             Label(
                 when {
-                    signal != null -> "${signal!!.uppercase()} · ${output.label.uppercase()} · TAP TO STOP"
+                    signal != null -> "${signal!!.uppercase()} · ${output.label.uppercase()}"
                     on || glyphOn -> "ON · ${output.label.uppercase()}"
                     else -> "OFF"
                 },
                 color = if (lit) p.accent else p.muted, size = 13.sp,
             )
 
-            Label("LIGHT OUTPUT", Modifier.fillMaxWidth().padding(top = 4.dp))
+            val glyphStatus by GlyphBridge.status.collectAsState()
+            val statusDot = when (glyphStatus) {
+                GlyphStatus.READY -> Color(0xFF4FD1A1)
+                GlyphStatus.DEBUG_KEY_REQUIRED, GlyphStatus.SESSION_ERROR -> p.accent
+                GlyphStatus.UNAVAILABLE -> p.dim
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Label("LIGHT OUTPUT")
+                Box(Modifier.size(7.dp).clip(CircleShape).background(statusDot))
+            }
             Segmented(
                 options = listOf(
                     LightOutput.FLASH to "Flash",

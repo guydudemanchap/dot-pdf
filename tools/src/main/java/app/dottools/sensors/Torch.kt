@@ -10,6 +10,7 @@ import android.os.SystemClock
 import app.dottools.core.Signal
 import app.dottools.core.Step
 import app.dottools.hardware.GlyphBridge
+import app.dottools.hardware.GlyphStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -49,11 +50,22 @@ object Torch {
     private var manager: CameraManager? = null
     private var cameraId: String? = null
     private var sosJob: Job? = null
+    private var statusJob: Job? = null
+    @Volatile private var userPickedOutput = false
     private val timing = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var appContext: Context? = null
 
     fun init(context: Context) {
         appContext = context.applicationContext
+        if (statusJob == null) {
+            statusJob = timing.launch {
+                GlyphBridge.status.collect { st ->
+                    if (!userPickedOutput) {
+                        output.value = if (st == GlyphStatus.READY) LightOutput.BOTH else LightOutput.FLASH
+                    }
+                }
+            }
+        }
         val m = context.getSystemService(CameraManager::class.java) ?: return
         manager = m
         try {
@@ -97,6 +109,14 @@ object Torch {
             }
         } catch (_: Exception) {
             // camera busy (another app is using it)
+        }
+    }
+
+    /** Direct flash + optional Glyph pulse for high-precision stroboscope (RPM tool). */
+    fun strobePulse(enabled: Boolean, syncGlyph: Boolean) {
+        setFlash(enabled)
+        if (syncGlyph) {
+            if (enabled) GlyphBridge.fillZones(6) else GlyphBridge.off()
         }
     }
 
@@ -177,6 +197,7 @@ object Torch {
     }
 
     fun setOutput(next: LightOutput) {
+        userPickedOutput = true
         if (output.value == next) return
         val wasLit = isOutputLit()
         val runningSignal = signal.value != null

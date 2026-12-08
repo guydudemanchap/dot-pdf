@@ -86,13 +86,13 @@ fun SunTool(env: ToolEnv) {
     if (lat == null || lon == null) {
         if (!granted) {
             NeedsPermission(
-                "The sun's times depend on where you are. Your position is used on the phone and goes nowhere.",
+                "LOCATION",
                 env,
                 arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
             )
         } else {
             Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                Body("Finding where you are. Under open sky this takes a few seconds.", color = p.muted, size = 15.sp)
+                Label("GPS · SEARCHING")
             }
         }
         return

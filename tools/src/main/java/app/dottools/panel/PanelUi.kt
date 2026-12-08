@@ -4,24 +4,26 @@ import android.Manifest
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.SystemClock
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,8 +32,10 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -56,6 +60,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,41 +72,52 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.dottools.core.Tick
 import app.dottools.data.Settings
 import app.dottools.data.Side
 import app.dottools.data.ToolId
-import app.dottools.core.Tick
 import app.dottools.engine.Metronome
+import app.dottools.engine.SignalAudio
+import app.dottools.hardware.GlyphBridge
+import app.dottools.sensors.LightOutput
 import app.dottools.sensors.Torch
 import app.dottools.sensors.rememberGranted
+import app.dottools.tools.PowerTelemetry
 import app.dottools.tools.ToolContent
 import app.dottools.tools.ToolEnv
-import app.dottools.ui.Body
+import app.dottools.tools.WeatherCache
 import app.dottools.ui.DotButton
 import app.dottools.ui.DotToolsTheme
 import app.dottools.ui.Hairline
-import app.dottools.ui.IconTap
+import app.dottools.ui.Haptics
 import app.dottools.ui.Icons
 import app.dottools.ui.Label
 import app.dottools.ui.LocalPalette
+import app.dottools.ui.Num
 import app.dottools.ui.SmallCorner
+import app.dottools.ui.Touch
 import kotlinx.coroutines.delay
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /** What the two overlay windows can ask the service to do. */
@@ -118,19 +134,20 @@ interface PanelActions {
     fun panelDrag(dxOutward: Float)
     fun panelRelease(velocityOutward: Float)
     fun close()
+    fun setShelfMode(mode: ShelfMode)
     fun pick(tool: ToolId)
     fun toggleSwitcher()
     fun openTool(tool: ToolId)
     fun openSettings()
+    fun launchDotPdfScan()
     fun leave()
 }
 
-private val PanelShape = RoundedCornerShape(26.dp)
 private val Pill = RoundedCornerShape(21.dp)
+private val CompactPillShape = RoundedCornerShape(30.dp)
 
 /**
- * The handle: a short column of dots on the edge. It rests half-seen, wakes the moment you touch it,
- * swells under your finger, and follows you as you pull the panel out.
+ * The edge handle: a short column of dots on the screen edge.
  */
 @Composable
 fun HandleUi(state: PanelState, actions: PanelActions) {
@@ -154,7 +171,6 @@ fun HandleUi(state: PanelState, actions: PanelActions) {
                 pulse.animateTo(0f, tween(650))
             }
         }
-        // While the metronome plays, the handle beats with it: a quiet way to see it's still on.
         val ticking by Metronome.running.collectAsState()
         val beatPulse by Metronome.pulse.collectAsState()
         val beat = remember { Animatable(0f) }
@@ -166,7 +182,6 @@ fun HandleUi(state: PanelState, actions: PanelActions) {
                 beat.snapTo(0f)
             }
         }
-        // Stay awake a moment after you let go, then fade back to resting.
         LaunchedEffect(state.pressed, state.shown) {
             if (!state.pressed && !state.shown) {
                 delay(1400)
@@ -177,7 +192,7 @@ fun HandleUi(state: PanelState, actions: PanelActions) {
             Modifier
                 .fillMaxSize()
                 .semantics {
-                    contentDescription = "Dot Tools edge panel"
+                    contentDescription = "Dot Tools edge shelf"
                     onClick {
                         actions.tap()
                         true
@@ -215,7 +230,6 @@ fun HandleUi(state: PanelState, actions: PanelActions) {
                                 if (!c.pressed) {
                                     when {
                                         dragging -> {
-                                            // Count where the finger actually lifted, then how fast it was going.
                                             val dxEnd = (c.position.x - down.position.x) * inward
                                             actions.drag(dxEnd)
                                             actions.release(flingSpeed(tracker.calculateVelocity().x * inward, dxEnd, c.uptimeMillis - down.uptimeMillis))
@@ -272,9 +286,12 @@ fun HandleUi(state: PanelState, actions: PanelActions) {
 }
 
 /**
- * The panel window: a dimmed backdrop and one card that slides out of the edge.
- * A tool set to full height (the scale, by default) gets the whole height of the screen instead:
- * the card hugs the edge, the top bar folds away, and a small switcher floats in the corner.
+ * Two-State Nothing Side Edge Shelf:
+ *  - COMPACT: slim floating #000000 pill docked to the chosen edge with 4 zero-text dot-icons
+ *    (Torch, Whistle hold-to-blast, RPM Strobe, Scan -> Dot PDF) + tactile red expand dot.
+ *  - EXPANDED: elastic spring-open 2xN Nothing drawer with A1–A6 Glyph strip, instant 200 ms
+ *    Emergency Buzzer, live Power W + cached Weather °C telemetry strip, and pinned tools.
+ *  - TOOL: live interactive compact tool with quick return to shelf.
  */
 @Composable
 fun PanelUi(state: PanelState, actions: PanelActions) {
@@ -284,8 +301,9 @@ fun PanelUi(state: PanelState, actions: PanelActions) {
         val density = LocalDensity.current
         val right = cfg.side == Side.RIGHT
         val safe = WindowInsets.safeDrawing.asPaddingValues()
-        val tall = state.tool in cfg.tall
+        val tall = state.shelfMode == ShelfMode.TOOL && state.tool in cfg.tall
         var card by remember { mutableStateOf(Rect.Zero) }
+
         BoxWithConstraints(
             Modifier
                 .fillMaxSize()
@@ -318,7 +336,6 @@ fun PanelUi(state: PanelState, actions: PanelActions) {
                                 val dx = c.position.x - down.position.x
                                 val dy = c.position.y - down.position.y
                                 when {
-                                    // A tool (a slider, the scale) took this touch. Leave it alone.
                                     c.isConsumed -> gaveUp = true
                                     abs(dx) > slop && abs(dx) > abs(dy) * 1.2f -> {
                                         dragging = true
@@ -340,37 +357,46 @@ fun PanelUi(state: PanelState, actions: PanelActions) {
             val safeBottom = maxOf(safe.calculateBottomPadding(), 20.dp)
             val topGap = safeTop + 8.dp
             val bottomGap = safeBottom + 8.dp
-            val w = minOf(cfg.width.dp, maxWidth - 20.dp).coerceAtLeast(200.dp)
-            val normalH = minOf(cfg.height.dp, maxHeight - topGap - bottomGap).coerceAtLeast(220.dp)
-            val normalY = clampDp(maxHeight * cfg.handleY - normalH / 2, topGap, maxHeight - bottomGap - normalH)
 
-            // Moving between a normal tool and a full-height one is one continuous motion.
-            val grow = spring<Dp>(dampingRatio = 0.86f, stiffness = 420f)
-            val h by animateDpAsState(if (tall) maxHeight else normalH, grow, label = "h")
-            val y by animateDpAsState(if (tall) 0.dp else normalY, grow, label = "y")
-            // Paddings and corners can't go below zero, so these settle without overshoot.
+            val isCompact = state.shelfMode == ShelfMode.COMPACT
+            val targetW = if (isCompact) 62.dp else minOf(cfg.width.dp, maxWidth - 20.dp).coerceAtLeast(220.dp)
+            val targetH = when {
+                isCompact -> 296.dp
+                tall -> maxHeight
+                else -> minOf(maxOf(cfg.height.dp, 420.dp), maxHeight - topGap - bottomGap).coerceAtLeast(240.dp)
+            }
+            val normalY = clampDp(maxHeight * cfg.handleY - targetH / 2, topGap, maxHeight - bottomGap - targetH)
+
+            val grow = spring<Dp>(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow)
             val settle = spring<Dp>(dampingRatio = 1f, stiffness = 420f)
+            val w by animateDpAsState(targetW, grow, label = "w")
+            val h by animateDpAsState(targetH, grow, label = "h")
+            val y by animateDpAsState(if (tall) 0.dp else normalY, grow, label = "y")
             val margin by animateDpAsState(if (tall) 0.dp else 10.dp, settle, label = "margin")
-            val edgeCornerRaw by animateDpAsState(if (tall) 0.dp else 26.dp, settle, label = "corner")
+            val edgeCornerRaw by animateDpAsState(if (tall) 0.dp else if (isCompact) 30.dp else 26.dp, settle, label = "corner")
             val padTopRaw by animateDpAsState(if (tall) safeTop else 0.dp, settle, label = "padTop")
             val padBottomRaw by animateDpAsState(if (tall) safeBottom else 0.dp, settle, label = "padBottom")
             val edgeCorner = edgeCornerRaw.coerceAtLeast(0.dp)
             val padTop = padTopRaw.coerceAtLeast(0.dp)
             val padBottom = padBottomRaw.coerceAtLeast(0.dp)
-            val shape = if (right) {
+
+            val shape = if (isCompact) {
+                CompactPillShape
+            } else if (right) {
                 RoundedCornerShape(topStart = 26.dp, bottomStart = 26.dp, topEnd = edgeCorner, bottomEnd = edgeCorner)
             } else {
                 RoundedCornerShape(topStart = edgeCorner, bottomStart = edgeCorner, topEnd = 26.dp, bottomEnd = 26.dp)
             }
             val x = if (right) maxWidth - w - margin else margin
-            val shift = with(density) { (w + 14.dp).toPx() } * (if (right) 1f else -1f)
+            val shift = with(density) { (w + 16.dp).toPx() } * (if (right) 1f else -1f)
 
             Box(
                 Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = state.progress.floatValue.coerceIn(0f, 1f) }
-                    .background(Color.Black.copy(alpha = 0.45f)),
+                    .graphicsLayer { alpha = state.progress.floatValue.coerceIn(0f, 1f) * if (isCompact) 0.25f else 0.50f }
+                    .background(Color.Black),
             )
+
             Column(
                 Modifier
                     .offset(x, y)
@@ -387,47 +413,320 @@ fun PanelUi(state: PanelState, actions: PanelActions) {
                         transformOrigin = TransformOrigin(if (right) 1f else 0f, 0.5f)
                     }
                     .clip(shape)
-                    .background(p.bg)
-                    .border(1.dp, p.line, shape)
+                    .background(if (isCompact) Color.Black else p.bg)
+                    .border(1.dp, if (isCompact) p.line.copy(alpha = 0.7f) else p.line, shape)
                     .padding(top = padTop, bottom = padBottom),
             ) {
-                AnimatedVisibility(
-                    !tall,
-                    enter = expandVertically(barSpec) + fadeIn(tween(200, delayMillis = 60)),
-                    exit = shrinkVertically(barSpec) + fadeOut(tween(120)),
-                ) {
-                    Column {
-                        TopBar(state, cfg.tools, actions)
-                        Hairline()
+                AnimatedContent(
+                    targetState = state.shelfMode,
+                    transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(100)) },
+                    label = "shelfMode",
+                ) { mode ->
+                    when (mode) {
+                        ShelfMode.COMPACT -> CompactShelfPill(state, actions)
+                        ShelfMode.EXPANDED -> ExpandedShelfDrawer(state, cfg.tools, actions)
+                        ShelfMode.TOOL -> ToolShelfView(state, cfg.tools, cfg.tall, right, actions)
                     }
-                }
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    Crossfade(state.tool, animationSpec = tween(200), label = "tool") { t ->
-                        PanelTool(t, right, t in cfg.tall, actions)
-                    }
-                    FloatingSwitcher(tall, right, state, cfg.tools, actions)
-                    SwitcherOverlay(state, cfg.tools, actions)
                 }
             }
         }
     }
 }
 
-/** The top bar folds without overshoot, so its height never dips below zero. */
+/**
+ * State 1: Slim floating #000000 pill docked to the edge with 4 zero-text dot-icon buttons
+ * (Torch, Whistle hold-to-blast, RPM Strobe, Scan -> Dot PDF) + tactile red expand dot.
+ */
+@Composable
+private fun CompactShelfPill(state: PanelState, actions: PanelActions) {
+    val p = LocalPalette.current
+    val view = LocalView.current
+    val torchOn by Torch.on.collectAsState()
+    val glyphOn by Torch.glyphOn.collectAsState()
+    val lit = torchOn || glyphOn
+    val audioMode by SignalAudio.activeMode.collectAsState()
+    val whistleOn = audioMode == SignalAudio.Mode.RESCUE
+
+    val scanMiss = remember { Animatable(0f) }
+    LaunchedEffect(state.scanMissPulse) {
+        if (state.scanMissPulse > 0) {
+            scanMiss.snapTo(1f)
+            scanMiss.animateTo(0f, tween(700))
+        }
+    }
+
+    Column(
+        Modifier.fillMaxSize().padding(vertical = 10.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        // 1. Torch instant toggle
+        PillActionDot(
+            icon = Icons.Torch,
+            description = "Torch",
+            active = lit,
+            onClick = {
+                Haptics.play(view, Touch.CLICK)
+                Torch.toggle()
+            },
+        )
+        // 2. Whistle hold-to-blast (tap opens Whistle tool)
+        Box(
+            Modifier
+                .size(46.dp)
+                .clip(CircleShape)
+                .background(if (whistleOn) p.accent else Color(0xFF141416))
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        down.consume()
+                        val start = SystemClock.uptimeMillis()
+                        Haptics.play(view, Touch.PRESS)
+                        SignalAudio.startWhistle(SignalAudio.Mode.RESCUE)
+                        waitForUpOrCancellation()
+                        SignalAudio.stop()
+                        if (SystemClock.uptimeMillis() - start < 240L) {
+                            actions.pick(ToolId.WHISTLE)
+                        }
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Whistle, "Whistle", tint = if (whistleOn) Color.White else Color(0xFFF0F0F2), modifier = Modifier.size(20.dp))
+        }
+        // 3. RPM Strobe quick launch
+        PillActionDot(
+            icon = Icons.Rpm,
+            description = "RPM",
+            active = false,
+            onClick = {
+                Haptics.play(view, Touch.DETENT)
+                actions.pick(ToolId.RPM)
+            },
+        )
+        // 4. Scan -> Dot PDF exported SCAN intent
+        Box(
+            Modifier
+                .size(46.dp)
+                .clip(CircleShape)
+                .background(if (scanMiss.value > 0.1f) p.accent.copy(alpha = 0.25f + 0.55f * scanMiss.value) else Color(0xFF141416))
+                .clickable { actions.launchDotPdfScan() },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Scan, "Scan", tint = if (scanMiss.value > 0.1f) p.accent else Color(0xFFF0F0F2), modifier = Modifier.size(20.dp))
+        }
+        // 5. Tactile Nothing Red expand dot
+        Box(
+            Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .clickable { actions.setShelfMode(ShelfMode.EXPANDED) },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(Modifier.size(10.dp).clip(CircleShape).background(p.accent))
+        }
+    }
+}
+
+@Composable
+private fun PillActionDot(icon: ImageVector, description: String, active: Boolean, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    Box(
+        Modifier
+            .size(46.dp)
+            .clip(CircleShape)
+            .background(if (active) p.accent else Color(0xFF141416))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, description, tint = if (active) Color.White else Color(0xFFF0F0F2), modifier = Modifier.size(20.dp))
+    }
+}
+
+/**
+ * State 2: Elastic spring-open 2xN Nothing overlay drawer with:
+ *  - Quick A1–A6 Glyph Bar toggle strip
+ *  - Instant 200 ms Emergency Buzzer button
+ *  - Live Power W + cached Weather °C telemetry strip
+ *  - User-pinned tools in a 2xN grid
+ */
+@Composable
+private fun ExpandedShelfDrawer(state: PanelState, tools: List<ToolId>, actions: PanelActions) {
+    val p = LocalPalette.current
+    val context = LocalContext.current
+    val view = LocalView.current
+
+    val zones by Torch.glyphZones.collectAsState()
+    val glyphOn by Torch.glyphOn.collectAsState()
+    val audioMode by SignalAudio.activeMode.collectAsState()
+    val buzzerOn = audioMode == SignalAudio.Mode.BUZZER
+
+    val powerW by produceState<Float?>(null) {
+        while (true) {
+            value = PowerTelemetry.sample(context).watts
+            delay(1500L)
+        }
+    }
+    val weather = remember { WeatherCache.load(context) }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        // Live telemetry strip: Power W + Cached Weather °C + Compact / Settings controls
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                val wText = powerW?.let { "${String.format(Locale.US, "%.1f", abs(it))}W" } ?: "—W"
+                Label(wText, color = p.fg, size = 11.sp)
+                Box(Modifier.size(4.dp).clip(CircleShape).background(p.accent))
+                val tText = weather?.let { "${it.tempC.roundToInt()}°C" } ?: "—°C"
+                Label(tText, color = p.muted, size = 11.sp)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(
+                    Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(p.surface)
+                        .clickable { actions.openSettings() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Settings, "Shelf settings", tint = p.muted, modifier = Modifier.size(15.dp))
+                }
+                Box(
+                    Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(p.surface)
+                        .clickable { actions.setShelfMode(ShelfMode.COMPACT) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Close, "Compact", tint = p.fg, modifier = Modifier.size(14.dp))
+                }
+            }
+        }
+
+        // Quick A1–A6 Phone (4a) Glyph Bar strip
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            for (i in 0 until 6) {
+                val lit = glyphOn && zones.getOrElse(i) { false }
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(34.dp)
+                        .clip(SmallCorner)
+                        .background(if (lit) p.fg else p.surface)
+                        .clickable {
+                            Haptics.play(view, Touch.DETENT)
+                            if (Torch.output.value == LightOutput.FLASH) Torch.setOutput(LightOutput.GLYPH)
+                            if (!glyphOn) {
+                                Torch.set(true)
+                            } else {
+                                Torch.toggleGlyphZone(i)
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Label("A${i + 1}", color = if (lit) p.bg else p.muted, size = 9.sp)
+                }
+            }
+        }
+
+        // Instant 200 ms Emergency Buzzer + Scan row
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DotButton(
+                if (buzzerOn) "STOP" else "BUZZER",
+                Modifier.weight(1.3f),
+                primary = buzzerOn,
+                icon = Icons.Buzzer,
+                touch = Touch.CONFIRM,
+            ) {
+                if (buzzerOn) SignalAudio.stop() else SignalAudio.startBuzzer()
+            }
+            DotButton("SCAN", Modifier.weight(1f), icon = Icons.Scan, touch = Touch.CONFIRM) {
+                actions.launchDotPdfScan()
+            }
+        }
+
+        // 2xN Pinned Tools Grid
+        tools.chunked(2).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { t ->
+                    ShelfToolTile(t, Modifier.weight(1f)) { actions.pick(t) }
+                }
+                if (row.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShelfToolTile(tool: ToolId, modifier: Modifier, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    Row(
+        modifier
+            .height(50.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(p.surface)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(Icons.of(tool), null, tint = p.fg, modifier = Modifier.size(18.dp))
+        Label(tool.title, color = p.fg, size = 10.sp)
+    }
+}
+
+/**
+ * State 3: Active compact tool inside the Edge Shelf with top switcher + back-to-drawer pill.
+ */
+@Composable
+private fun ToolShelfView(
+    state: PanelState,
+    tools: List<ToolId>,
+    tallSet: Set<ToolId>,
+    right: Boolean,
+    actions: PanelActions,
+) {
+    val tall = state.tool in tallSet
+    Column(Modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            !tall,
+            enter = expandVertically(barSpec) + fadeIn(tween(180)),
+            exit = shrinkVertically(barSpec) + fadeOut(tween(120)),
+        ) {
+            Column {
+                TopBar(state, tools, actions)
+                Hairline()
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            Crossfade(state.tool, animationSpec = tween(180), label = "tool") { t ->
+                PanelTool(t, right, t in tallSet, actions)
+            }
+            FloatingSwitcher(tall, right, state, tools, actions)
+            SwitcherOverlay(state, tools, actions)
+        }
+    }
+}
+
 private val barSpec = spring<androidx.compose.ui.unit.IntSize>(dampingRatio = 1f, stiffness = 420f)
 
 private fun clampDp(v: Dp, lo: Dp, hi: Dp): Dp = if (hi < lo) lo else v.coerceIn(lo, hi)
 
-/**
- * The speed of a swipe in px/s. If touch samples arrived bunched together (a busy frame), the
- * tracker can read zero for a real flick; then a quick swipe's average speed stands in for it.
- */
 private fun flingSpeed(tracked: Float, distance: Float, durationMs: Long): Float {
     if (abs(tracked) > 50f || durationMs <= 0L || durationMs > 350L) return tracked
     return distance / durationMs * 1000f
 }
 
-/** Swipe along a switcher to step through your tools, one detent per tool. */
 private fun Modifier.stepThrough(state: PanelState, tools: List<ToolId>, actions: PanelActions): Modifier =
     pointerInput(tools) {
         var acc = 0f
@@ -443,50 +742,54 @@ private fun Modifier.stepThrough(state: PanelState, tools: List<ToolId>, actions
         }
     }
 
-/**
- * The one button at the top. Tap it to pick a tool; swipe along it to step through them.
- * The dots show where you are in your list.
- */
 @Composable
 private fun TopBar(state: PanelState, tools: List<ToolId>, actions: PanelActions) {
     val p = LocalPalette.current
     val rot by animateFloatAsState(if (state.switcherOpen) 180f else 0f, spring(dampingRatio = 0.7f, stiffness = 600f), label = "chev")
     Row(
-        Modifier.fillMaxWidth().height(62.dp).padding(horizontal = 10.dp),
+        Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        Box(
+            Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(p.raise)
+                .clickable { actions.setShelfMode(ShelfMode.EXPANDED) },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Back, "Shelf", tint = p.fg, modifier = Modifier.size(16.dp))
+        }
         Row(
             Modifier
                 .weight(1f)
-                .height(42.dp)
+                .height(38.dp)
                 .clip(Pill)
                 .background(p.raise)
-                .border(1.dp, if (state.switcherOpen) p.accent else p.line, Pill)
                 .stepThrough(state, tools, actions)
-                .semantics(mergeDescendants = true) { contentDescription = "${state.tool.title}. Choose another tool." }
                 .clickable { actions.toggleSwitcher() }
-                .padding(horizontal = 14.dp),
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.of(state.tool), null, tint = p.accent, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(10.dp))
+            Icon(Icons.of(state.tool), null, tint = p.accent, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(8.dp))
             Label(state.tool.title, Modifier.weight(1f), color = p.fg)
-            Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-                tools.forEach { t ->
-                    val on = t == state.tool
-                    Box(Modifier.size(if (on) 5.dp else 3.dp).clip(CircleShape).background(if (on) p.accent else p.dim))
-                }
-            }
-            Spacer(Modifier.width(10.dp))
-            Icon(Icons.Chevron, null, tint = p.muted, modifier = Modifier.size(16.dp).rotate(rot))
+            Icon(Icons.Chevron, null, tint = p.muted, modifier = Modifier.size(14.dp).rotate(rot))
+        }
+        Box(
+            Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(p.raise)
+                .clickable { actions.openTool(state.tool) },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.OpenOut, "Open in app", tint = p.muted, modifier = Modifier.size(16.dp))
         }
     }
 }
 
-/**
- * For full-height tools: the same switcher shrunk to a small pill in the inner top corner,
- * clear of the scale's markings, so the tool keeps the whole height.
- */
 @Composable
 private fun BoxScope.FloatingSwitcher(visible: Boolean, right: Boolean, state: PanelState, tools: List<ToolId>, actions: PanelActions) {
     val p = LocalPalette.current
@@ -498,18 +801,16 @@ private fun BoxScope.FloatingSwitcher(visible: Boolean, right: Boolean, state: P
     ) {
         Row(
             Modifier
-                .height(40.dp)
+                .height(38.dp)
                 .clip(Pill)
                 .background(p.raise.copy(alpha = 0.92f))
-                .border(1.dp, p.line, Pill)
                 .stepThrough(state, tools, actions)
-                .semantics(mergeDescendants = true) { contentDescription = "${state.tool.title}. Choose another tool." }
-                .clickable { actions.toggleSwitcher() }
+                .clickable { actions.setShelfMode(ShelfMode.EXPANDED) }
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.of(state.tool), null, tint = p.accent, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
+            Icon(Icons.of(state.tool), null, tint = p.accent, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
             Icon(Icons.Chevron, null, tint = p.muted, modifier = Modifier.size(14.dp))
         }
     }
@@ -522,87 +823,28 @@ private fun SwitcherOverlay(state: PanelState, tools: List<ToolId>, actions: Pan
         enter = fadeIn(tween(160)) + slideInVertically(tween(220)) { -it / 12 },
         exit = fadeOut(tween(130)) + slideOutVertically(tween(160)) { -it / 12 },
     ) {
-        ToolGrid(state, tools, actions)
-    }
-}
-
-private enum class Extra(val title: String) { APP("App"), EDIT("Edit") }
-
-/**
- * Drops over the tool, so choosing never pushes the tool around or takes room of its own.
- * Under the tools: open this one in the app, or edit the panel. How tall each tool is lives in settings.
- */
-@Composable
-private fun ToolGrid(state: PanelState, tools: List<ToolId>, actions: PanelActions) {
-    val p = LocalPalette.current
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(p.bg)
-            .pointerInput(Unit) { detectTapGestures { state.switcherOpen = false } }
-            .verticalScroll(rememberScrollState())
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        tools.chunked(3).forEach { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { t ->
-                    Tile(Icons.of(t), t.title, t == state.tool, Modifier.weight(1f)) { actions.pick(t) }
-                }
-                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
-            }
-        }
-        Spacer(Modifier.height(2.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Extra.entries.forEach { e ->
-                val icon = when (e) {
-                    Extra.APP -> Icons.OpenOut
-                    Extra.EDIT -> Icons.Panel
-                }
-                Tile(icon, e.title, selected = false, modifier = Modifier.weight(1f), quiet = true) {
-                    when (e) {
-                        Extra.APP -> actions.openTool(state.tool)
-                        Extra.EDIT -> actions.openSettings()
+        val p = LocalPalette.current
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(p.bg)
+                .pointerInput(Unit) { detectTapGestures { state.switcherOpen = false } }
+                .verticalScroll(rememberScrollState())
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            tools.chunked(2).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { t ->
+                        ShelfToolTile(t, Modifier.weight(1f)) { actions.pick(t) }
                     }
+                    if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
         }
     }
 }
 
-@Composable
-private fun Tile(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    selected: Boolean,
-    modifier: Modifier,
-    quiet: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val p = LocalPalette.current
-    val fg = when {
-        selected -> p.onAccent
-        quiet -> p.muted
-        else -> p.fg
-    }
-    Column(
-        modifier
-            .height(if (quiet) 52.dp else 64.dp)
-            .clip(SmallCorner)
-            .background(if (selected) p.accent else if (quiet) p.bg else p.surface)
-            .border(1.dp, if (selected) p.accent else p.line, SmallCorner)
-            .clickable(onClick = onClick)
-            .padding(6.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Icon(icon, null, tint = fg, modifier = Modifier.size(if (quiet) 18.dp else 20.dp))
-        Spacer(Modifier.height(if (quiet) 4.dp else 6.dp))
-        Label(title, color = fg, size = 9.sp)
-    }
-}
-
-/** One tool, compact. GPS and sound can need the app opened once after a restart before they run here. */
 @Composable
 private fun PanelTool(t: ToolId, right: Boolean, tall: Boolean, actions: PanelActions) {
     val live by PanelService.liveTypes.collectAsState()
@@ -610,25 +852,17 @@ private fun PanelTool(t: ToolId, right: Boolean, tall: Boolean, actions: PanelAc
     val mic = rememberGranted(Manifest.permission.RECORD_AUDIO)
     val asleep = Build.VERSION.SDK_INT >= 30 && when (t) {
         ToolId.GPS -> location && (live and ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) == 0
-        ToolId.SOUND, ToolId.TUNER -> mic && (live and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) == 0
+        ToolId.SOUND, ToolId.TUNER, ToolId.SPECTRUM -> mic && (live and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) == 0
         else -> false
     }
     if (asleep) {
-        val p = LocalPalette.current
         Column(
             Modifier.fillMaxSize().padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Body(
-                "Open Dot Tools once since the phone restarted, and ${when (t) {
-                    ToolId.GPS -> "the GPS"
-                    ToolId.TUNER -> "the tuner"
-                    else -> "the sound meter"
-                }} will work here too.",
-                color = p.muted, size = 14.sp,
-            )
-            DotButton("Open Dot Tools", primary = true) { actions.openTool(t) }
+            Label(t.title)
+            DotButton("OPEN APP", primary = true) { actions.openTool(t) }
         }
         return
     }
@@ -641,8 +875,6 @@ private fun PanelTool(t: ToolId, right: Boolean, tall: Boolean, actions: PanelAc
             onLeave = { actions.leave() },
         )
     }
-    // Full height: the floating switcher sits in the top corner, so leave it room.
-    // The scale is the exception: its markings start at the top and its grips sit clear of the button.
-    val clearance = if (tall && t != ToolId.RULER) 56.dp else 0.dp
+    val clearance = if (tall && t != ToolId.RULER) 54.dp else 0.dp
     ToolContent(t, env, Modifier.padding(top = clearance))
 }

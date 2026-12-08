@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 class DotActivity : ComponentActivity() {
     private val incoming = MutableStateFlow<Uri?>(null)
+    private val scanRequested = MutableStateFlow(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
@@ -25,7 +26,12 @@ class DotActivity : ComponentActivity() {
         if (savedInstanceState == null) handle(intent)
         setContent {
             DotTheme {
-                DotApp(incoming = incoming, onIncomingHandled = { incoming.value = null })
+                DotApp(
+                    incoming = incoming,
+                    onIncomingHandled = { incoming.value = null },
+                    scanRequested = scanRequested,
+                    onScanHandled = { scanRequested.value = false },
+                )
             }
         }
     }
@@ -36,11 +42,19 @@ class DotActivity : ComponentActivity() {
     }
 
     private fun handle(intent: Intent?) {
+        if (intent?.action == ACTION_SCAN) {
+            scanRequested.value = true
+            return
+        }
         val uri: Uri? = when (intent?.action) {
             Intent.ACTION_VIEW -> intent.data
             Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
             else -> null
         }
         if (uri != null) incoming.value = uri
+    }
+
+    companion object {
+        const val ACTION_SCAN = "app.dotpdf.action.SCAN"
     }
 }

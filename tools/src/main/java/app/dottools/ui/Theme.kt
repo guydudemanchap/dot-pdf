@@ -45,24 +45,24 @@ data class Palette(
 
 private val NightTonalBlack = Palette(
     bg = Color(0xFF000000),
-    surface = Color(0xFF131416),
-    raise = Color(0xFF1C1E22),
-    line = Color(0xFF282B30),
+    surface = Color(0xFF141416),
+    raise = Color(0xFF1C1C20),
+    line = Color(0xFF28282C),
     fg = Color(0xFFF0F0F2),
-    muted = Color(0xFF8E9198),
-    dim = Color(0xFF3A3D44),
+    muted = Color(0xFF6E6E74),
+    dim = Color(0xFF2C2C30),
     accent = Color(0xFFD71921),
     isDay = false,
 )
 
 private val NightTonalCharcoal = Palette(
     bg = Color(0xFF0E0F11),
-    surface = Color(0xFF181A1E),
-    raise = Color(0xFF22252A),
-    line = Color(0xFF30333A),
+    surface = Color(0xFF18181C),
+    raise = Color(0xFF222228),
+    line = Color(0xFF303036),
     fg = Color(0xFFF0F0F2),
-    muted = Color(0xFF9699A0),
-    dim = Color(0xFF42454D),
+    muted = Color(0xFF82828A),
+    dim = Color(0xFF383840),
     accent = Color(0xFFD71921),
     isDay = false,
 )

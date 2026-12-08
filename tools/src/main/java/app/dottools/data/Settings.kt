@@ -28,10 +28,16 @@ enum class ToolId(val title: String) {
     WHISTLE("Whistle"),
     FIELD("Field"),
     SEISMO("Seismo"),
+    RPM("RPM"),
+    POWER("Power"),
+    LOUPE("Loupe"),
+    SPECTRUM("Spectrum"),
+    WEATHER("Weather"),
+    CHROMA("Chroma"),
     ;
 
     companion object {
-        val defaultPanel = listOf(COMPASS, LEVEL, RULER, TORCH, TIMER, STOPWATCH, METRONOME, TUNER, CONVERTER, GPS, LIGHT, COUNTER)
+        val defaultPanel = listOf(COMPASS, LEVEL, RULER, TORCH, TIMER, STOPWATCH, METRONOME, TUNER, CONVERTER, GPS, LIGHT, COUNTER, RPM, POWER, LOUPE, SPECTRUM, WEATHER, CHROMA)
 
         /** Added in the second round; existing panels get them appended once. */
         val roundTwo = listOf(TIMER, STOPWATCH, METRONOME, TUNER, CONVERTER)

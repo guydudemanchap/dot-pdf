@@ -16,6 +16,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -70,8 +72,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        applyEdgeToEdge(Settings.style.value.mode == ThemeMode.DAY)
         super.onCreate(savedInstanceState)
+        applyEdgeToEdge(Settings.style.value.mode == ThemeMode.DAY)
         window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30) {
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
@@ -79,11 +81,13 @@ class MainActivity : ComponentActivity() {
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
-        if (Build.VERSION.SDK_INT >= 29) {
+        if (Build.VERSION.SDK_INT in 29..34) {
+            @Suppress("DEPRECATION")
             window.isStatusBarContrastEnforced = false
             window.isNavigationBarContrastEnforced = false
+        } else if (Build.VERSION.SDK_INT >= 35) {
+            window.isNavigationBarContrastEnforced = false
         }
-        GlyphBridge.init(this)
         if (savedInstanceState == null) open(intent) else restore(savedInstanceState.getString(STATE_ROUTE))
         setContent { DotToolsTheme { App() } }
     }
@@ -150,8 +154,11 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        SignalAudio.stop()
-        GlyphBridge.release()
+        awayGuard.removeCallbacksAndMessages(null)
+        if (isFinishing) {
+            SignalAudio.stop()
+            GlyphBridge.release()
+        }
         super.onDestroy()
     }
 
@@ -227,7 +234,11 @@ class MainActivity : ComponentActivity() {
                 current,
                 transitionSpec = {
                     val forward = targetState != Route.Home && !(initialState != Route.Settings && targetState == Route.Settings)
-                    (fadeIn(tween(220)) + slideInHorizontally(tween(260)) { if (forward) it / 14 else -it / 14 }) togetherWith fadeOut(tween(140))
+                    val slide = spring<androidx.compose.ui.unit.IntOffset>(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMediumLow,
+                    )
+                    (fadeIn(tween(180)) + slideInHorizontally(slide) { if (forward) it / 12 else -it / 12 }) togetherWith fadeOut(tween(130))
                 },
                 label = "route",
             ) { r ->

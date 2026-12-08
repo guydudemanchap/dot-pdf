@@ -44,6 +44,7 @@ import app.dottools.data.Settings
 import app.dottools.data.SurfaceStyle
 import app.dottools.data.ThemeMode
 import app.dottools.hardware.GlyphBridge
+import app.dottools.hardware.GlyphStatus
 import app.dottools.sensors.PermissionTick
 import app.dottools.sensors.rememberGranted
 import app.dottools.tools.pad3
@@ -67,7 +68,8 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Unified Settings screen: Style, Edge Panel, Phone (4a) Glyph Bar, and Calibration & System.
+ * Unified Settings: Style (single source of truth for Mode/Surface/Accent/Full-screen),
+ * Edge Panel, Phone (4a) Glyph Bar, and Calibration & System.
  */
 @Composable
 fun SettingsScreen(
@@ -89,9 +91,8 @@ fun SettingsScreen(
     val rulerScale by Settings.rulerScale.collectAsState()
     val trueNorth by Settings.trueNorth.collectAsState()
     val compassLocked by Settings.compassLocked.collectAsState()
-    val places by Settings.places.collectAsState()
 
-    val glyphSupported by GlyphBridge.supported.collectAsState()
+    val glyphStatus by GlyphBridge.status.collectAsState()
     val glyphEnabled by GlyphBridge.enabled.collectAsState()
     val glyphBrightness by GlyphBridge.brightness.collectAsState()
 
@@ -109,8 +110,6 @@ fun SettingsScreen(
             // ── STYLE ──
             Label("STYLE", Modifier.padding(top = 4.dp))
             Card {
-                Title("Appearance")
-                Spacer(Modifier.height(10.dp))
                 Segmented(
                     listOf(ThemeMode.NIGHT to "Night", ThemeMode.DAY to "Day"),
                     style.mode,
@@ -151,7 +150,7 @@ fun SettingsScreen(
                 }
                 Spacer(Modifier.height(10.dp))
                 Hairline()
-                SettingRow("Full-screen tools", "Hide system bars in Scale, Level, Compass, Sun & Trail") {
+                SettingRow("Full-screen tools") {
                     DotSwitch(style.fullScreenTools, "Full-screen tools") { v ->
                         Settings.updateStyle { it.copy(fullScreenTools = v) }
                     }
@@ -168,21 +167,18 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Title("Dials, typography & touch")
-                        Label("${style.numerals.name} · ${style.rings.name} · ${style.feel.name} TOUCH")
+                        Title("Dials & touch")
+                        Label("${style.numerals.name} · ${style.rings.name} · ${style.feel.name}")
                     }
                     Icon(Icons.Next, null, tint = p.muted, modifier = Modifier.size(16.dp))
                 }
             }
 
             // ── EDGE PANEL ──
-            Label("EDGE PANEL", Modifier.padding(top = 8.dp))
+            Label("EDGE SHELF", Modifier.padding(top = 8.dp))
             Card {
-                SettingRow(
-                    "Edge panel",
-                    if (panel.enabled) "Swipe from the ${panel.side.name.lowercase()} edge · ${panel.tools.size} tools" else "Off",
-                ) {
-                    DotSwitch(panel.enabled, "Edge panel", onPanelToggle)
+                SettingRow("Edge shelf", if (panel.enabled) "${panel.side.name} · ${panel.tools.size}" else "OFF") {
+                    DotSwitch(panel.enabled, "Edge shelf", onPanelToggle)
                 }
                 Hairline()
                 Row(
@@ -196,8 +192,8 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Title("Customise handle, size & tools")
-                        Label("${panel.width}×${panel.height} DP · ${panel.side.name} EDGE")
+                        Title("Shelf layout")
+                        Label("${panel.width}×${panel.height} DP · ${panel.side.name}")
                     }
                     Icon(Icons.Next, null, tint = p.muted, modifier = Modifier.size(16.dp))
                 }
@@ -206,27 +202,25 @@ fun SettingsScreen(
             // ── GLYPH 4A ──
             Label("GLYPH 4A", Modifier.padding(top = 8.dp))
             Card {
+                val (dotColor, statusText) = when (glyphStatus) {
+                    GlyphStatus.READY -> (if (glyphEnabled) p.accent else p.muted) to "25111 · READY"
+                    GlyphStatus.DEBUG_KEY_REQUIRED -> p.accent to "25111 · DEBUG KEY"
+                    GlyphStatus.SESSION_ERROR -> p.accent to "25111 · SESSION ERR"
+                    GlyphStatus.UNAVAILABLE -> p.dim to "25111 · STANDBY"
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(if (glyphSupported && glyphEnabled) p.accent else p.dim),
-                    )
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(dotColor))
                     Spacer(Modifier.width(8.dp))
-                    Label(
-                        if (glyphSupported) "PHONE (4A) · DEVICE_25111 READY" else "PHONE (4A) GLYPH BAR · STANDBY",
-                        color = if (glyphSupported) p.accent else p.muted,
-                    )
+                    Label(statusText, color = if (glyphStatus == GlyphStatus.READY) p.fg else p.muted)
                 }
                 Spacer(Modifier.height(6.dp))
-                SettingRow("Glyph Bar feedback", "Field, Seismo, Whistle & Emergency Buzzer A1–A6") {
+                SettingRow("Glyph A1–A6") {
                     DotSwitch(glyphEnabled, "Glyph Bar") { GlyphBridge.setEnabled(it) }
                 }
                 if (glyphEnabled) {
                     Spacer(Modifier.height(6.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Title("Brightness", Modifier.weight(1f))
+                        Title("Output", Modifier.weight(1f))
                         Label("${(glyphBrightness * 100).roundToInt()}%")
                     }
                     Spacer(Modifier.height(6.dp))
@@ -248,9 +242,9 @@ fun SettingsScreen(
             }
 
             // ── CALIBRATION & SYSTEM ──
-            Label("CALIBRATION & SYSTEM", Modifier.padding(top = 8.dp))
+            Label("CALIBRATION", Modifier.padding(top = 8.dp))
             Card {
-                SettingRow("Tuner reference", "A4 = $a4 Hz") {
+                SettingRow("A4", "$a4 HZ") {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         DotButton("", icon = Icons.Minus, touch = Touch.TICK) { Settings.setA4(a4 - 1) }
                         DotButton("", icon = Icons.Plus, touch = Touch.TICK) { Settings.setA4(a4 + 1) }
@@ -259,8 +253,8 @@ fun SettingsScreen(
                 }
                 Hairline()
                 SettingRow(
-                    "Sound meter offset",
-                    "${if (soundOffset >= 0f) "+" else "−"}${abs(soundOffset).roundToInt()} dB",
+                    "dB offset",
+                    "${if (soundOffset >= 0f) "+" else "−"}${abs(soundOffset).roundToInt()} DB",
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         DotButton("", icon = Icons.Minus, touch = Touch.TICK) { Settings.setSoundOffset((soundOffset - 1f).coerceIn(-20f, 20f)) }
@@ -269,41 +263,40 @@ fun SettingsScreen(
                     }
                 }
                 Hairline()
-                SettingRow("Scale calibration", "${(rulerScale * 100).roundToInt()}%") {
+                SettingRow("Scale", "${(rulerScale * 100).roundToInt()}%") {
                     DotButton("Reset", enabled = abs(rulerScale - 1f) > 0.0005f, touch = Touch.DETENT) {
                         Settings.setRulerScale(1f)
                     }
                 }
                 Hairline()
-                SettingRow("Compass true north", if (compassLocked != null) "Locked on ${pad3(compassLocked!!)}°" else "${places.size} saved spots") {
+                SettingRow("True north", compassLocked?.let { "${pad3(it)}°" }) {
                     DotSwitch(trueNorth, "True north") { Settings.setTrueNorth(it) }
                 }
-                if (compassLocked != null) {
+                compassLocked?.let { lockedDeg ->
                     Spacer(Modifier.height(6.dp))
-                    DotButton("Clear locked bearing (${pad3(compassLocked!!)}°)", Modifier.fillMaxWidth()) {
+                    DotButton("Unlock ${pad3(lockedDeg)}°", Modifier.fillMaxWidth()) {
                         Settings.setCompassLocked(null)
                     }
                 }
             }
 
             Card {
-                SettingRow("Display over apps", if (canDraw) "Allowed" else "Needed for Edge Panel") {
+                SettingRow("Overlay") {
                     if (canDraw) {
                         Label("OK", color = p.accent)
                     } else {
-                        DotButton("Open") {
-                            try {
+                        DotButton("Allow") {
+                            runCatching {
                                 context.startActivity(
                                     Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
                                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                                 )
-                            } catch (_: Exception) {
                             }
                         }
                     }
                 }
                 Hairline()
-                SettingRow("Location", if (locationGranted) "Allowed" else "GPS, Trail, Sun & True North") {
+                SettingRow("Location") {
                     if (locationGranted) {
                         Label("OK", color = p.accent)
                     } else {
@@ -313,7 +306,7 @@ fun SettingsScreen(
                     }
                 }
                 Hairline()
-                SettingRow("Microphone", if (micGranted) "Allowed" else "Sound meter & Tuner") {
+                SettingRow("Microphone") {
                     if (micGranted) {
                         Label("OK", color = p.accent)
                     } else {

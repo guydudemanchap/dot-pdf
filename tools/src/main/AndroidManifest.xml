@@ -31,11 +31,21 @@
     <!-- Keeps an SOS or Morse signal timed correctly with the screen off. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- Weather forecasts via Open-Meteo (no tracking, no API key). -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <uses-feature android:name="android.hardware.camera.flash" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.sensor.compass" android:required="false" />
+
+    <queries>
+        <package android:name="app.dotpdf" />
+        <intent>
+            <action android:name="app.dotpdf.action.SCAN" />
+        </intent>
+    </queries>
 
     <application
         android:name=".ToolsApp"

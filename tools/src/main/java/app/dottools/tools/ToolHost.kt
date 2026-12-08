@@ -54,6 +54,12 @@ fun ToolContent(id: ToolId, env: ToolEnv, modifier: Modifier = Modifier) {
             ToolId.WHISTLE -> WhistleTool(env)
             ToolId.FIELD -> FieldTool(env)
             ToolId.SEISMO -> SeismoTool(env)
+            ToolId.RPM -> RpmTool(env)
+            ToolId.POWER -> PowerTool(env)
+            ToolId.LOUPE -> LoupeTool(env)
+            ToolId.SPECTRUM -> SpectrumTool(env)
+            ToolId.WEATHER -> WeatherTool(env)
+            ToolId.CHROMA -> ChromaTool(env)
         }
     }
 }

@@ -94,7 +94,13 @@ private fun stampName(prefix: String): String =
     "$prefix " + SimpleDateFormat("d MMM HH.mm", Locale.getDefault()).format(Date())
 
 @Composable
-fun HomeScreen(onOpen: (String) -> Unit, onMerge: (List<Uri>) -> Unit, setBusy: (String?) -> Unit) {
+fun HomeScreen(
+    onOpen: (String) -> Unit,
+    onMerge: (List<Uri>) -> Unit,
+    setBusy: (String?) -> Unit,
+    autoScan: Boolean = false,
+    onAutoScanConsumed: () -> Unit = {},
+) {
     val context = LocalContext.current
     val lib = DotApplication.library
     val docs by lib.docs.collectAsState()
@@ -173,6 +179,13 @@ fun HomeScreen(onOpen: (String) -> Unit, onMerge: (List<Uri>) -> Unit, setBusy: 
         GmsDocumentScanning.getClient(options).getStartScanIntent(activity)
             .addOnSuccessListener { sender -> scanLauncher.launch(IntentSenderRequest.Builder(sender).build()) }
             .addOnFailureListener { Toaster.show("The scanner isn’t available. Update Google Play services and try again.") }
+    }
+
+    androidx.compose.runtime.LaunchedEffect(autoScan) {
+        if (autoScan) {
+            onAutoScanConsumed()
+            startScan()
+        }
     }
 
     Box(Modifier.fillMaxSize().background(Dot.Bg)) {

@@ -64,9 +64,7 @@ fun LightTool(env: ToolEnv) {
 
     if (live == null && held == null) {
         Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            Label("WAITING FOR THE LIGHT SENSOR")
-            Spacer(Modifier.padding(top = 8.dp))
-            Body("It sits near the top of the screen. Keep it uncovered.", color = p.muted, size = 14.sp)
+            Label("LUX · STANDBY")
         }
         return
     }

@@ -9,6 +9,7 @@ import app.dottools.engine.Metronome
 import app.dottools.engine.SignalAudio
 import app.dottools.engine.Stopwatch
 import app.dottools.engine.Trail
+import app.dottools.hardware.GlyphBridge
 import app.dottools.sensors.Torch
 
 class ToolsApp : Application() {
@@ -16,6 +17,7 @@ class ToolsApp : Application() {
         super.onCreate()
         CrashLog.install(this)
         Settings.init(this)
+        GlyphBridge.init(this)
         Torch.init(this)
         SignalAudio.init(this)
         Metronome.init(this)

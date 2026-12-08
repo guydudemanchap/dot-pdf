@@ -70,7 +70,13 @@ class SealSource(private val reader: Seal.Reader) : MediaDataSource() {
  * this phone. Nothing is written in the clear, and nothing here is included in Android backups.
  */
 object Chamber {
-    enum class Kind { PHOTO, VIDEO, AUDIO, FILE, NOTE }
+    enum class Kind { PHOTO, VIDEO, AUDIO, FILE, NOTE, SECRET, CHECKLIST }
+
+    enum class WpmTolerance(val label: String) {
+        EXACT("Exact"),
+        TOLERANT("±3 WPM"),
+        ANY("Any"),
+    }
 
     class Item(
         val id: String,
@@ -88,8 +94,20 @@ object Chamber {
         val rotation: Int,
     )
 
-    /** [idleMinutes] 0 means never lock for being left untouched. */
-    data class Prefs(val lockOnLeave: Boolean = true, val shakeToLock: Boolean = false, val idleMinutes: Int = 1)
+    /** [idleSeconds] 0 means never lock for being left untouched (supports 15, 60, 300, 0). */
+    data class Prefs(
+        val lockOnLeave: Boolean = true,
+        val shakeToLock: Boolean = false,
+        val faceDownLock: Boolean = false,
+        val idleSeconds: Int = 60,
+        val name: String = "CHAMBER",
+        val sigil: Int = DEFAULT_SIGIL,
+        val wpmTolerance: WpmTolerance = WpmTolerance.EXACT,
+    ) {
+        val idleMinutes: Int get() = idleSeconds / 60
+    }
+
+    const val DEFAULT_SIGIL = 0b00100_01110_11111_01110_00100
 
     class Session(val opened: Keyring.Opened, val secret: String, val level: Int, val wpm: Int)
 
@@ -201,12 +219,34 @@ object Chamber {
                     enter(opened, secret, level, wpm)
                     return true
                 }
+                // Check ±3 WPM tolerance candidates (fast 2-byte MAC hint avoids slow KDF on misses)
+                for (delta in intArrayOf(-1, 1, -2, 2, -3, 3)) {
+                    val candidateWpm = (wpm + delta).coerceAtLeast(1)
+                    val candSecret = Keyring.secret(text, level, candidateWpm)
+                    if (ring.hint(candSecret)) {
+                        val cand = ring.open(candSecret)
+                        if (cand != null) {
+                            val (_, candPrefs) = loadIndex(cand)
+                            if (candPrefs.wpmTolerance == WpmTolerance.TOLERANT) {
+                                enter(cand, candSecret, level, candidateWpm)
+                                return true
+                            }
+                            cand.master.fill(0)
+                        }
+                    }
+                }
+                // Speed-independent key (either WpmTolerance.ANY or pre-speed legacy chamber)
                 val legacy = Keyring.secret(text, level)
                 val old = if (ring.hint(legacy)) ring.open(legacy) else null
                 if (old == null) return false
+                val (_, oldPrefs) = loadIndex(old)
+                if (oldPrefs.wpmTolerance == WpmTolerance.ANY) {
+                    enter(old, legacy, level, wpm)
+                    return true
+                }
                 ring.rewrap(old, secret)
                 enter(old, secret, level, wpm)
-                notice.value = "Speed ${speedName(wpm)} is now part of the key"
+                notice.value = "SPEED ${speedName(wpm)} BOUND"
                 true
             } catch (_: Exception) {
                 false
@@ -326,10 +366,17 @@ object Chamber {
             )
         }
         val s = root.optJSONObject("prefs")
+        val legacyMins = s?.optInt("idleMinutes", 1) ?: 1
+        val idleSecs = if (s != null && s.has("idleSeconds")) s.optInt("idleSeconds", 60) else legacyMins * 60
+        val tol = WpmTolerance.entries.firstOrNull { it.name == s?.optString("wpmTol") } ?: WpmTolerance.EXACT
         return list to Prefs(
             lockOnLeave = s?.optBoolean("lockOnLeave", true) ?: true,
             shakeToLock = s?.optBoolean("shakeToLock", false) ?: false,
-            idleMinutes = s?.optInt("idleMinutes", 1) ?: 1,
+            faceDownLock = s?.optBoolean("faceDownLock", false) ?: false,
+            idleSeconds = idleSecs,
+            name = s?.optString("name", "CHAMBER")?.takeIf { it.isNotBlank() } ?: "CHAMBER",
+            sigil = if (s != null && s.has("sigil")) s.optInt("sigil", DEFAULT_SIGIL) else DEFAULT_SIGIL,
+            wpmTolerance = tol,
         )
     }
 
@@ -347,9 +394,18 @@ object Chamber {
         val arr = JSONArray()
         items.value.forEach { arr.put(describe(it, withKeys = true)) }
         val p = prefs.value
+        val prefsJson = JSONObject()
+            .put("lockOnLeave", p.lockOnLeave)
+            .put("shakeToLock", p.shakeToLock)
+            .put("faceDownLock", p.faceDownLock)
+            .put("idleSeconds", p.idleSeconds)
+            .put("idleMinutes", p.idleSeconds / 60)
+            .put("name", p.name)
+            .put("sigil", p.sigil)
+            .put("wpmTol", p.wpmTolerance.name)
         val root = JSONObject()
             .put("v", 1)
-            .put("prefs", JSONObject().put("lockOnLeave", p.lockOnLeave).put("shakeToLock", p.shakeToLock).put("idleMinutes", p.idleMinutes))
+            .put("prefs", prefsJson)
             .put("items", arr)
         val tmp = File(dir, s.opened.indexId + "t")
         Seal.write(tmp, s.opened.master, root.toString().toByteArray(Charsets.UTF_8))
@@ -697,6 +753,33 @@ object Chamber {
         }
     }
 
+    /** Saves an encrypted structured record (Kind.SECRET or Kind.CHECKLIST) as JSON. */
+    fun saveStructured(id: String?, kind: Kind, title: String, payloadJson: String): String? {
+        val s = session.value ?: return id
+        val old = id?.let { want -> items.value.firstOrNull { it.id == want } }
+        val key = Seal.newKey()
+        val blob = newName()
+        val bytes = payloadJson.toByteArray(Charsets.UTF_8)
+        val cleanTitle = title.trim().ifEmpty { if (kind == Kind.SECRET) "Secret" else "Checklist" }.take(60)
+        return try {
+            Seal.write(File(dir, blob), key, bytes)
+            val item = Item(
+                old?.id ?: newName(), kind, cleanTitle, "application/json", bytes.size.toLong(),
+                old?.added ?: System.currentTimeMillis(), blob, key, null, 0, 0, 0L, 0,
+            )
+            synchronized(gate) {
+                if (session.value !== s) throw IllegalStateException("Locked")
+                items.value = if (old == null) listOf(item) + items.value else items.value.map { if (it.id == old.id) item else it }
+                saveIndex()
+            }
+            old?.let { File(dir, it.blob).delete() }
+            item.id
+        } catch (_: Exception) {
+            File(dir, blob).delete()
+            id
+        }
+    }
+
     // ------------------------------------------------------------ moving out, removing
 
     /** Writes a readable copy wherever the user chose. The sealed one stays. */
@@ -768,17 +851,20 @@ object Chamber {
         }
     }
 
-    /** Gives the open chamber a new phrase, brightness and speed. Null on success, or why not. */
-    fun rekey(phrase: String, level: Int, wpm: Int): String? {
+    /** Gives the open chamber a new phrase, brightness, speed, and WPM tolerance. Null on success. */
+    fun rekey(phrase: String, level: Int, wpm: Int, tolerance: WpmTolerance = prefs.value.wpmTolerance): String? {
         synchronized(gate) {
             val s = session.value ?: return "The chamber is locked."
             if (weight(phrase) < MIN_PHRASE) return "Use at least $MIN_PHRASE letters or numbers."
-            val secret = Keyring.secret(phrase, level, wpm)
-            if (secret == s.secret) return null
+            val secret = if (tolerance == WpmTolerance.ANY) Keyring.secret(phrase, level) else Keyring.secret(phrase, level, wpm)
             return try {
-                if (ring.hint(secret) && ring.open(secret) != null) return "Choose a different phrase."
-                ring.rewrap(s.opened, secret)
-                session.value = Session(s.opened, secret, level, wpm)
+                if (secret != s.secret) {
+                    if (ring.hint(secret) && ring.open(secret) != null) return "Choose a different phrase."
+                    ring.rewrap(s.opened, secret)
+                    session.value = Session(s.opened, secret, level, wpm)
+                }
+                prefs.value = prefs.value.copy(wpmTolerance = tolerance)
+                saveIndex()
                 null
             } catch (_: Exception) {
                 "That didn't work. The old way in still works."

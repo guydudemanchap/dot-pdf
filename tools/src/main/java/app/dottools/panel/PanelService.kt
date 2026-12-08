@@ -65,6 +65,8 @@ import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+enum class ShelfMode { COMPACT, EXPANDED, TOOL }
+
 /** Everything the two overlay windows share. Plain Compose state, so both redraw from it. */
 class PanelState(first: ToolId) {
     /** 0 = tucked away, 1 = fully out. Goes a little past 1 when you pull further (rubber band). */
@@ -74,9 +76,11 @@ class PanelState(first: ToolId) {
     var fingerY by mutableFloatStateOf(-1f)
     var awake by mutableStateOf(false)
     var shown by mutableStateOf(false)
+    var shelfMode by mutableStateOf(ShelfMode.COMPACT)
     var switcherOpen by mutableStateOf(false)
     var tool by mutableStateOf(first)
     var flash by mutableIntStateOf(0)
+    var scanMissPulse by mutableIntStateOf(0)
 }
 
 /**
@@ -355,6 +359,7 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         panel = null
         state.shown = false
         state.switcherOpen = false
+        state.shelfMode = ShelfMode.COMPACT
         syncHandleExclusion()
         try {
             wm.removeViewImmediate(v)
@@ -378,7 +383,7 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         anim?.cancel()
         state.switcherOpen = state.switcherOpen && target > 0f
         anim = ui.launch {
-            val spec = if (target > 0f) spring<Float>(dampingRatio = 0.76f, stiffness = 360f) else spring<Float>(dampingRatio = 1f, stiffness = 520f)
+            val spec = if (target > 0f) spring<Float>(dampingRatio = 0.72f, stiffness = 360f) else spring<Float>(dampingRatio = 1f, stiffness = 520f)
             animate(state.progress.floatValue, target, velocity, spec) { v, _ -> state.progress.floatValue = v }
             if (target == 0f) removePanel()
         }
@@ -434,6 +439,7 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         }
 
         override fun tap() {
+            state.shelfMode = ShelfMode.COMPACT
             if (!ensurePanel()) return
             Log.i(TAG, "opened by a tap")
             feel(Touch.DETENT)
@@ -443,12 +449,17 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         override fun dragStart() {
             anim?.cancel()
             armed = false
+            state.shelfMode = ShelfMode.COMPACT
             ensurePanel()
         }
 
         override fun drag(dx: Float) {
             val p = rubber(dx / panelWidthPx())
             state.progress.floatValue = p
+            if (p > 0.78f && state.shelfMode == ShelfMode.COMPACT) {
+                state.shelfMode = ShelfMode.EXPANDED
+                feel(Touch.CONFIRM)
+            }
             threshold(p)
         }
 
@@ -476,6 +487,10 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         }
 
         override fun panelDrag(dxOutward: Float) {
+            if (dxOutward < -48f && state.shelfMode == ShelfMode.COMPACT) {
+                state.shelfMode = ShelfMode.EXPANDED
+                feel(Touch.CONFIRM)
+            }
             state.progress.floatValue = rubber(dragBase - dxOutward / panelWidthPx())
         }
 
@@ -496,10 +511,16 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
             settle(0f)
         }
 
+        override fun setShelfMode(mode: ShelfMode) {
+            state.shelfMode = mode
+            state.switcherOpen = false
+            feel(Touch.DETENT)
+        }
+
         override fun pick(tool: ToolId) {
             state.switcherOpen = false
-            if (tool == state.tool) return
             state.tool = tool
+            state.shelfMode = ShelfMode.TOOL
             feel(Touch.DETENT)
             Settings.updatePanel { it.copy(lastTool = tool) }
         }
@@ -512,6 +533,23 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         override fun openTool(tool: ToolId) = launchApp { putExtra(MainActivity.EXTRA_TOOL, tool.name) }
 
         override fun openSettings() = launchApp { putExtra(MainActivity.EXTRA_SCREEN, MainActivity.SCREEN_PANEL) }
+
+        override fun launchDotPdfScan() {
+            val intent = Intent("app.dotpdf.action.SCAN")
+                .setPackage("app.dotpdf")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                startActivity(intent)
+                feel(Touch.CONFIRM)
+                closeNow()
+            } catch (_: android.content.ActivityNotFoundException) {
+                state.scanMissPulse++
+                feel(Touch.REJECT)
+            } catch (_: Exception) {
+                state.scanMissPulse++
+                feel(Touch.REJECT)
+            }
+        }
 
         override fun leave() = closeNow()
     }

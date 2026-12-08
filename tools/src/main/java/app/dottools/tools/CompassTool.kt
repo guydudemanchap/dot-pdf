@@ -159,7 +159,7 @@ fun CompassTool(env: ToolEnv) {
 
         if (accuracy <= SensorManager.SENSOR_STATUS_ACCURACY_LOW) {
             Card {
-                Body("The compass is unsure. Move the phone in a slow figure 8 a few times, away from metal and magnets.", size = 14.sp)
+                Label("CALIBRATE · FIGURE 8", color = p.accent)
             }
         }
 
@@ -167,13 +167,12 @@ fun CompassTool(env: ToolEnv) {
         if (lk != null) {
             val d = diff(shown, lk)
             Card {
-                Label("LOCKED ON ${pad3(lk)}°", color = p.accent)
+                Label("LOCKED · ${pad3(lk)}°", color = p.accent)
                 Spacer(Modifier.height(6.dp))
-                Title(if (abs(d) < 1.5f) "On course" else "Turn ${abs(d).roundToInt()}° ${if (d > 0) "left" else "right"}")
+                Title(if (abs(d) < 1.5f) "0°" else "${abs(d).roundToInt()}° ${if (d > 0) "L" else "R"}")
             }
         }
 
-        // Point to a saved place. Tap to cycle through them; no picker dialog.
         Card(Modifier.clickable {
             if (places.isNotEmpty()) {
                 val next = if (targetIndex + 1 >= places.size) -1 else targetIndex + 1
@@ -191,15 +190,18 @@ fun CompassTool(env: ToolEnv) {
                 }
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Label(if (target != null) "POINTING TO" else "POINT TO A PLACE")
+                    Label(if (target != null) "TARGET" else "WAYPOINT")
                     when {
-                        places.isEmpty() -> Body("Save spots in GPS, then tap here to point at them.", color = p.muted, size = 14.sp)
-                        target == null -> Body("Tap to point at ${places.first().name}.", size = 14.sp)
-                        !haveLocation -> Body("${target.name} · needs location", size = 14.sp)
-                        targetBearing == null -> Body("${target.name} · finding you…", size = 14.sp)
+                        places.isEmpty() -> Label("NO SPOTS")
+                        target == null -> Label(places.first().name.uppercase(), color = p.fg)
+                        !haveLocation -> Label("${target.name.uppercase()} · GPS")
+                        targetBearing == null -> Label("${target.name.uppercase()} · …")
                         else -> {
                             val rel = diff(targetBearing, shown)
-                            Body("${target.name} · ${if (abs(rel) < 3f) "straight ahead" else "${abs(rel).roundToInt()}° to your ${if (rel > 0) "right" else "left"}"}", size = 14.sp)
+                            Label(
+                                "${target.name.uppercase()} · ${if (abs(rel) < 3f) "0°" else "${abs(rel).roundToInt()}° ${if (rel > 0) "R" else "L"}"}",
+                                color = p.fg,
+                            )
                         }
                     }
                 }
@@ -210,7 +212,7 @@ fun CompassTool(env: ToolEnv) {
         if ((trueNorth || target != null) && !haveLocation) {
             val ask = env.requestPermissions
             if (ask != null) {
-                DotButton("Allow location for true north and places", modifier = Modifier.fillMaxWidth()) {
+                DotButton("LOCATION", modifier = Modifier.fillMaxWidth()) {
                     ask(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
                 }
             }

@@ -62,6 +62,7 @@ import app.dottools.sensors.rememberPitch
 import app.dottools.ui.Body
 import app.dottools.ui.Card
 import app.dottools.ui.DotButton
+import app.dottools.ui.DotLockShockwave
 import app.dottools.ui.Haptics
 import app.dottools.ui.Icons
 import app.dottools.ui.Label
@@ -84,11 +85,7 @@ import kotlin.math.roundToInt
 fun TunerTool(env: ToolEnv) {
     val mic = rememberGranted(Manifest.permission.RECORD_AUDIO)
     if (!mic) {
-        NeedsPermission(
-            "The tuner listens through the microphone. Nothing is recorded or saved.",
-            env,
-            arrayOf(Manifest.permission.RECORD_AUDIO),
-        )
+        NeedsPermission("MICROPHONE", env, arrayOf(Manifest.permission.RECORD_AUDIO))
         return
     }
     val p = LocalPalette.current
@@ -113,9 +110,9 @@ fun TunerTool(env: ToolEnv) {
     }
     val cents = note?.cents
 
-    // In tune: within ±3 cents for a quarter of a second. Leaving needs ±6, so it doesn't flicker.
     var inTune by remember { mutableStateOf(false) }
     var since by remember { mutableLongStateOf(0L) }
+    var tunePulse by remember { mutableIntStateOf(0) }
     LaunchedEffect(heard) {
         val c = cents
         val now = SystemClock.uptimeMillis()
@@ -123,6 +120,7 @@ fun TunerTool(env: ToolEnv) {
             if (since == 0L) since = now
             if (!inTune && now - since >= 250) {
                 inTune = true
+                tunePulse++
                 Haptics.play(view, Touch.CONFIRM)
             }
         } else if (c == null || abs(c) > 6.0) {
@@ -143,19 +141,22 @@ fun TunerTool(env: ToolEnv) {
 
     @Composable
     fun Readout() {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            NoteName(note, noteSize, inTune)
-            Spacer(Modifier.height(if (compact) 2.dp else 6.dp))
-            when {
-                trouble == MicTrouble.UNAVAILABLE -> Label("MICROPHONE BUSY", color = p.accent)
-                note == null -> Label("PLAY A NOTE")
-                else -> {
-                    val c = cents ?: 0.0
-                    val sign = if (c >= 0) "+" else "−"
-                    Label(
-                        "${String.format(Locale.US, "%.1f", f)} HZ · $sign${abs(c).roundToInt()} CENTS",
-                        color = if (inTune) p.accent else p.fg,
-                    )
+        Box(contentAlignment = Alignment.Center) {
+            DotLockShockwave(trigger = tunePulse, modifier = Modifier.size(if (compact) 110.dp else 160.dp), color = p.accent)
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                NoteName(note, noteSize, inTune)
+                Spacer(Modifier.height(if (compact) 2.dp else 6.dp))
+                when {
+                    trouble == MicTrouble.UNAVAILABLE -> Label("MIC BUSY", color = p.accent)
+                    note == null -> Label("—")
+                    else -> {
+                        val c = cents ?: 0.0
+                        val sign = if (c >= 0) "+" else "−"
+                        Label(
+                            "${String.format(Locale.US, "%.1f", f)} HZ · $sign${abs(c).roundToInt()} C",
+                            color = if (inTune) p.accent else p.fg,
+                        )
+                    }
                 }
             }
         }

@@ -1,23 +1,45 @@
 package app.dottools.hardware
 
-import android.content.ComponentName
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import java.lang.reflect.Method
+import java.lang.reflect.Proxy
 import kotlin.math.abs
 
+enum class GlyphStatus {
+    READY,
+    UNAVAILABLE,
+    SESSION_ERROR,
+    DEBUG_KEY_REQUIRED,
+}
+
 /**
- * Safe wrapper around Nothing Glyph Developer Kit (`com.nothing.ketchum`) for Nothing Phone (4a).
+ * Verified wrapper around Nothing Glyph Developer Kit (`com.nothing.ketchum`) for Nothing Phone (4a).
  *
- * Phone (4a) (`DEVICE_25111`) exposes 6 vertically stacked diffused white mini-LED zones:
- *   A1 (index 0, top) .. A6 (index 5, bottom)
- *
- * Uses reflection so the project compiles and runs cleanly even without the proprietary AAR
- * dropped into `tools/libs/GlyphMatrixSDK.aar`, and safely no-ops on non-Nothing devices.
+ * Verified against `tools/libs/GlyphMatrixSDK.aar` (`glyph-matrix-sdk-2.0.aar`):
+ * - `Common.is25111()` -> Phone (4a) hardware check
+ * - `Glyph.DEVICE_25111` + `Glyph$Code_25111` (`A_1 = 0 .. A_6 = 5`)
+ * - `GlyphManager.getInstance(Context)`, `init(Callback)`, `register(String): Boolean`,
+ *   `openSession()`, `closeSession()`, `unInit()`, `getGlyphFrameBuilder()`, `toggle(GlyphFrame)`, `turnOff()`
+ * - `GlyphFrame$Builder.buildChannel(int)` (primary 1-arg), `buildChannel(int, int)` (optional PWM 2-arg),
+ *   `buildChannelA()`, `build()`
  */
 object GlyphBridge {
     private const val TAG = "GlyphBridge"
+    private const val BRIGHTNESS_THROTTLE_MS = 40L
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    private val _status = MutableStateFlow(GlyphStatus.UNAVAILABLE)
+    val status: StateFlow<GlyphStatus> = _status
 
     private val _supported = MutableStateFlow(false)
     val supported: StateFlow<Boolean> = _supported
@@ -28,31 +50,61 @@ object GlyphBridge {
     private val _brightness = MutableStateFlow(0.85f) // 0.15f..1.0f
     val brightness: StateFlow<Float> = _brightness
 
-    private var manager: Any? = null
-    private var sessionOpen = false
+    @Volatile private var initialized = false
+    @Volatile private var manager: Any? = null
+    @Volatile private var sessionOpen = false
+    @Volatile private var lastLevels: FloatArray = FloatArray(6)
+    @Volatile private var channels: IntArray = intArrayOf(0, 1, 2, 3, 4, 5)
+    private var brightnessJob: Job? = null
 
     fun setEnabled(on: Boolean) {
         _enabled.value = on
         if (!on) off()
     }
 
+    /** Updates brightness and throttles hardware re-writes to ~40 ms during slider drags. */
     fun setBrightness(fraction: Float) {
-        _brightness.value = fraction.coerceIn(0.15f, 1f)
+        val clamped = fraction.coerceIn(0.15f, 1f)
+        _brightness.value = clamped
+        if (!_enabled.value || !sessionOpen) return
+        if (lastLevels.none { it > 0.01f }) return
+        brightnessJob?.cancel()
+        brightnessJob = scope.launch {
+            delay(BRIGHTNESS_THROTTLE_MS)
+            setZones(lastLevels.copyOf())
+        }
     }
 
     /**
-     * Call once from Application/Activity onCreate. Connects to Nothing's GlyphManager if the
-     * SDK AAR is present and the device is Nothing Phone (4a) (`Common.is25111()`).
+     * Call once from `ToolsApp.onCreate()`. Connects to Nothing's `GlyphManager` on Phone (4a)
+     * (`Common.is25111()`), checks `register(DEVICE_25111)` authorization, and opens a session.
      */
+    @Synchronized
     fun init(context: Context) {
+        if (initialized) return
+        initialized = true
         try {
             val commonCls = Class.forName("com.nothing.ketchum.Common")
             val is4a = (commonCls.getMethod("is25111").invoke(null) as? Boolean) == true
             if (!is4a) {
                 _supported.value = false
+                _status.value = GlyphStatus.UNAVAILABLE
                 return
             }
             _supported.value = true
+
+            // Resolve A_1..A_6 indices from Glyph$Code_25111 when available (0..5).
+            runCatching {
+                val codeCls = Class.forName("com.nothing.ketchum.Glyph\$Code_25111")
+                channels = intArrayOf(
+                    codeCls.getField("A_1").getInt(null),
+                    codeCls.getField("A_2").getInt(null),
+                    codeCls.getField("A_3").getInt(null),
+                    codeCls.getField("A_4").getInt(null),
+                    codeCls.getField("A_5").getInt(null),
+                    codeCls.getField("A_6").getInt(null),
+                )
+            }
 
             val gmCls = Class.forName("com.nothing.ketchum.GlyphManager")
             val cbCls = Class.forName("com.nothing.ketchum.GlyphManager\$Callback")
@@ -63,77 +115,126 @@ object GlyphBridge {
                 .invoke(null, context.applicationContext)
             manager = gm
 
-            val proxy = java.lang.reflect.Proxy.newProxyInstance(
+            val proxy = Proxy.newProxyInstance(
                 cbCls.classLoader,
                 arrayOf(cbCls),
             ) { _, method, _ ->
                 when (method.name) {
                     "onServiceConnected" -> {
-                        runCatching {
-                            gmCls.getMethod("register", String::class.java).invoke(gm, device4a)
-                            gmCls.getMethod("openSession").invoke(gm)
-                            sessionOpen = true
-                        }.onFailure { Log.w(TAG, "openSession failed", it) }
+                        val registered = runCatching {
+                            (gmCls.getMethod("register", String::class.java).invoke(gm, device4a) as? Boolean) == true
+                        }.onFailure { Log.w(TAG, "register(DEVICE_25111) failed", it) }.getOrDefault(false)
+
+                        if (!registered) {
+                            sessionOpen = false
+                            _status.value = GlyphStatus.DEBUG_KEY_REQUIRED
+                            Log.w(TAG, "Glyph register returned false — NothingKey or debug flag required")
+                        } else {
+                            runCatching {
+                                gmCls.getMethod("openSession").invoke(gm)
+                                sessionOpen = true
+                                _status.value = GlyphStatus.READY
+                            }.onFailure { e ->
+                                sessionOpen = false
+                                _status.value = GlyphStatus.SESSION_ERROR
+                                Log.w(TAG, "openSession failed", e)
+                            }
+                        }
                     }
                     "onServiceDisconnected" -> {
                         sessionOpen = false
+                        _status.value = GlyphStatus.SESSION_ERROR
                         runCatching { gmCls.getMethod("closeSession").invoke(gm) }
                     }
                 }
                 null
             }
             gmCls.getMethod("init", cbCls).invoke(gm, proxy)
-        } catch (_: Throwable) {
-            // SDK AAR not bundled or non-Nothing OS — degrade cleanly to no-op.
+        } catch (t: Throwable) {
+            Log.w(TAG, "Glyph SDK init unavailable", t)
             _supported.value = false
+            _status.value = GlyphStatus.UNAVAILABLE
             manager = null
         }
     }
 
+    @Synchronized
     fun release() {
-        val gm = manager ?: return
-        runCatching {
-            off()
-            gm.javaClass.getMethod("closeSession").invoke(gm)
-            gm.javaClass.getMethod("unInit").invoke(gm)
+        brightnessJob?.cancel()
+        brightnessJob = null
+        val gm = manager
+        if (gm != null) {
+            runCatching {
+                off()
+                gm.javaClass.getMethod("closeSession").invoke(gm)
+                gm.javaClass.getMethod("unInit").invoke(gm)
+            }.onFailure { Log.w(TAG, "release failed", it) }
         }
         sessionOpen = false
+        initialized = false
+        manager = null
+        if (_supported.value) _status.value = GlyphStatus.SESSION_ERROR
     }
 
     /** Turn all 6 Glyph Bar zones off. */
     fun off() {
+        lastLevels = FloatArray(6)
         val gm = manager ?: return
         if (!sessionOpen) return
         runCatching { gm.javaClass.getMethod("turnOff").invoke(gm) }
+            .onFailure { Log.w(TAG, "turnOff failed", it) }
     }
 
     /**
      * Drive the 6 vertical zones `A1` (index 0, top) .. `A6` (index 5, bottom).
      * Each entry is `0f..1f` normalized brightness.
+     * Uses 1-arg `buildChannel(int)` primarily (and `buildChannelA()` when all 6 zones are full),
+     * falling back to 2-arg `buildChannel(int, int)` when partial PWM dimming is requested.
      */
     fun setZones(levels: FloatArray) {
+        lastLevels = FloatArray(6) { i -> levels.getOrElse(i) { 0f }.coerceIn(0f, 1f) }
         if (!_enabled.value || !_supported.value || !sessionOpen) return
         val gm = manager ?: return
         val scale = _brightness.value
         runCatching {
             val builder = gm.javaClass.getMethod("getGlyphFrameBuilder").invoke(gm)
             val bCls = builder.javaClass
-            val buildChannel = bCls.getMethod("buildChannel", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-            var anyLit = false
-            for (i in 0 until 6) {
-                val raw = levels.getOrElse(i) { 0f }.coerceIn(0f, 1f) * scale
-                val pwm = (raw * 4095f).toInt().coerceIn(0, 4095)
-                if (pwm > 20) {
-                    buildChannel.invoke(builder, i, pwm)
-                    anyLit = true
-                }
+            val build1: Method? = runCatching { bCls.getMethod("buildChannel", Int::class.javaPrimitiveType) }.getOrNull()
+            val build2: Method? = runCatching {
+                bCls.getMethod("buildChannel", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+            }.getOrNull()
+            val buildA: Method? = runCatching { bCls.getMethod("buildChannelA") }.getOrNull()
+
+            val pwms = IntArray(6) { i ->
+                val raw = lastLevels[i] * scale
+                (raw * 4095f).toInt().coerceIn(0, 4095)
             }
+            val anyLit = pwms.any { it > 20 }
             if (!anyLit) {
                 off()
-            } else {
-                val frame = bCls.getMethod("build").invoke(builder)
-                gm.javaClass.getMethod("toggle", frame.javaClass).invoke(gm, frame)
+                return
             }
+
+            val allFull = pwms.all { it >= 3900 }
+            if (allFull && buildA != null && build2 == null) {
+                buildA.invoke(builder)
+            } else {
+                for (i in 0 until 6) {
+                    val pwm = pwms[i]
+                    if (pwm <= 20) continue
+                    val ch = channels[i]
+                    when {
+                        pwm < 3950 && build2 != null -> build2.invoke(builder, ch, pwm)
+                        build1 != null -> build1.invoke(builder, ch)
+                        build2 != null -> build2.invoke(builder, ch, pwm)
+                    }
+                }
+            }
+            val frame = bCls.getMethod("build").invoke(builder)
+            gm.javaClass.getMethod("toggle", frame.javaClass).invoke(gm, frame)
+        }.onFailure { e ->
+            Log.w(TAG, "setZones failed", e)
+            _status.value = GlyphStatus.SESSION_ERROR
         }
     }
 

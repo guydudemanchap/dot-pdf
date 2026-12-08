@@ -88,6 +88,7 @@ import app.dottools.ui.Body
 import app.dottools.ui.Card
 import app.dottools.ui.Corner
 import app.dottools.ui.DotButton
+import app.dottools.ui.DotMatrixGlyph
 import app.dottools.ui.DotSlider
 import app.dottools.ui.DotSwitch
 import app.dottools.ui.DotoFamily
@@ -121,6 +122,8 @@ private sealed interface Page {
     data object Voice : Page
     data class View(val id: String, val ids: kotlin.collections.List<String>) : Page
     data class Note(val id: String?) : Page
+    data class Secret(val id: String?) : Page
+    data class Checklist(val id: String?) : Page
     data class Shrinking(val ids: kotlin.collections.List<String>, val back: Page) : Page
 }
 
@@ -146,6 +149,8 @@ private enum class Tab(val label: String, val kinds: Set<Chamber.Kind>) {
     AUDIO("Audio", setOf(Chamber.Kind.AUDIO)),
     FILES("Files", setOf(Chamber.Kind.FILE)),
     NOTES("Notes", setOf(Chamber.Kind.NOTE)),
+    SECRETS("Secrets", setOf(Chamber.Kind.SECRET)),
+    CHECKLISTS("Lists", setOf(Chamber.Kind.CHECKLIST)),
 }
 
 internal fun Chamber.Item.isMedia() = kind == Chamber.Kind.PHOTO || kind == Chamber.Kind.VIDEO
@@ -173,7 +178,9 @@ fun ChamberHost() {
         if (!Chamber.qa) window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
     }
+    ScreenOffLock()
     ShakeToLock(prefs.shakeToLock)
+    FaceDownLock(prefs.faceDownLock)
 
     // Long jobs (sealing a big video, recording) keep the screen awake so it doesn't sleep and lock half way.
     val recording = page == Page.Voice
@@ -182,12 +189,12 @@ fun ChamberHost() {
         onDispose { view.keepScreenOn = false }
     }
 
-    // Left untouched, it locks itself. Playing, recording and sealing count as being used.
-    LaunchedEffect(prefs.idleMinutes) {
-        val limit = prefs.idleMinutes * 60_000L
+    // Left untouched, it locks itself (15s / 1m / 5m / Never).
+    LaunchedEffect(prefs.idleSeconds) {
+        val limit = prefs.idleSeconds * 1_000L
         if (limit <= 0L) return@LaunchedEffect
         while (true) {
-            delay(5_000)
+            delay(2_000)
             if (Chamber.busy.value != null) Chamber.touch()
             if (SystemClock.uptimeMillis() - Chamber.lastActive > limit) Chamber.lock()
         }
@@ -240,9 +247,19 @@ fun ChamberHost() {
             when (val pg = page) {
                 Page.List -> ChamberList(
                     items = items,
-                    onOpen = { item, ids -> page = if (item.kind == Chamber.Kind.NOTE) Page.Note(item.id) else Page.View(item.id, ids) },
+                    prefs = prefs,
+                    onOpen = { item, ids ->
+                        page = when (item.kind) {
+                            Chamber.Kind.NOTE -> Page.Note(item.id)
+                            Chamber.Kind.SECRET -> Page.Secret(item.id)
+                            Chamber.Kind.CHECKLIST -> Page.Checklist(item.id)
+                            else -> Page.View(item.id, ids)
+                        }
+                    },
                     onSettings = { page = Page.Settings },
                     onNote = { page = Page.Note(null) },
+                    onSecret = { page = Page.Secret(null) },
+                    onChecklist = { page = Page.Checklist(null) },
                     onCamera = { page = Page.Camera },
                     onVoice = { page = Page.Voice },
                     onShrink = { ids -> page = Page.Shrinking(ids, Page.List) },
@@ -251,6 +268,8 @@ fun ChamberHost() {
                 Page.Camera -> CameraPage(onBack = { page = Page.List })
                 Page.Voice -> VoicePage(onBack = { page = Page.List })
                 is Page.Note -> NoteEditor(pg.id, onBack = { page = Page.List })
+                is Page.Secret -> SecretEditor(pg.id, onBack = { page = Page.List })
+                is Page.Checklist -> ChecklistEditor(pg.id, onBack = { page = Page.List })
                 is Page.Shrinking -> ShrinkPage(pg.ids, onDone = { page = pg.back })
                 is Page.View -> {
                     val list = pg.ids.mapNotNull { id -> items.firstOrNull { it.id == id } }
@@ -352,9 +371,12 @@ private fun ShakeToLock(on: Boolean) {
 @Composable
 private fun ChamberList(
     items: List<Chamber.Item>,
+    prefs: Chamber.Prefs,
     onOpen: (Chamber.Item, List<String>) -> Unit,
     onSettings: () -> Unit,
     onNote: () -> Unit,
+    onSecret: () -> Unit,
+    onChecklist: () -> Unit,
     onCamera: () -> Unit,
     onVoice: () -> Unit,
     onShrink: (List<String>) -> Unit,
@@ -453,11 +475,19 @@ private fun ChamberList(
                     selected = if (selected.size == shown.size) emptySet() else shown.map { it.id }.toSet()
                 }
             } else {
-                Text("CHAMBER", style = TextStyle(fontFamily = DotoFamily, fontWeight = FontWeight.Bold, fontSize = 28.sp, color = p.fg))
-                Spacer(Modifier.width(8.dp))
-                Box(Modifier.size(8.dp).clip(CircleShape).background(p.accent))
+                DotMatrixGlyph(
+                    grid = sigilToGrid(prefs.sigil),
+                    modifier = Modifier.size(26.dp),
+                    onColor = p.accent,
+                    offColor = p.dim.copy(alpha = 0.35f),
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    prefs.name.uppercase().take(12),
+                    style = TextStyle(fontFamily = DotoFamily, fontWeight = FontWeight.Bold, fontSize = 24.sp, color = p.fg),
+                )
                 Spacer(Modifier.weight(1f))
-                IconTap(Icons.Style, "Chamber settings", onClick = onSettings)
+                IconTap(Icons.Settings, "Chamber settings", onClick = onSettings)
                 Spacer(Modifier.width(8.dp))
                 IconTap(Icons.Lock, "Lock chamber") { Chamber.lock() }
             }
@@ -583,14 +613,22 @@ private fun ChamberList(
                 }
             }
         } else {
-            Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AddTile(Icons.Plus, "Move in", Modifier.weight(1f), primary = true) {
-                    Chamber.away = true
-                    picker.launch(arrayOf("*/*"))
+            LazyRow(
+                Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item {
+                    AddTile(Icons.Plus, "File", Modifier.width(74.dp), primary = true) {
+                        Chamber.away = true
+                        picker.launch(arrayOf("*/*"))
+                    }
                 }
-                AddTile(Icons.Camera, "Camera", Modifier.weight(1f), onClick = onCamera)
-                AddTile(Icons.Mic, "Voice", Modifier.weight(1f), onClick = onVoice)
-                AddTile(Icons.Note, "Note", Modifier.weight(1f), onClick = onNote)
+                item { AddTile(Icons.Key, "Secret", Modifier.width(74.dp), onClick = onSecret) }
+                item { AddTile(Icons.Checklist, "List", Modifier.width(74.dp), onClick = onChecklist) }
+                item { AddTile(Icons.Note, "Note", Modifier.width(74.dp), onClick = onNote) }
+                item { AddTile(Icons.Camera, "Cam", Modifier.width(74.dp), onClick = onCamera) }
+                item { AddTile(Icons.Mic, "Voice", Modifier.width(74.dp), onClick = onVoice) }
             }
         }
     }
@@ -602,7 +640,7 @@ private fun AddTile(icon: ImageVector, label: String, modifier: Modifier, primar
     val fg = if (primary) p.onAccent else p.fg
     Column(
         modifier
-            .height(72.dp)
+            .height(68.dp)
             .clip(SmallCorner)
             .background(if (primary) p.accent else p.raise)
             .border(1.dp, if (primary) p.accent else p.line, SmallCorner)
@@ -610,7 +648,7 @@ private fun AddTile(icon: ImageVector, label: String, modifier: Modifier, primar
             .padding(10.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Icon(icon, null, tint = fg, modifier = Modifier.size(20.dp))
+        Icon(icon, null, tint = fg, modifier = Modifier.size(19.dp))
         Label(label, color = fg, size = 10.sp)
     }
 }
@@ -695,16 +733,18 @@ private fun ItemRow(item: Chamber.Item, selecting: Boolean, picked: Boolean, onC
     ) {
         val icon = when (item.kind) {
             Chamber.Kind.NOTE -> Icons.Note
+            Chamber.Kind.SECRET -> Icons.Key
+            Chamber.Kind.CHECKLIST -> Icons.Checklist
             Chamber.Kind.AUDIO -> Icons.Mic
             else -> Icons.Doc
         }
-        Icon(icon, null, tint = p.fg, modifier = Modifier.size(22.dp))
+        Icon(icon, null, tint = if (item.kind == Chamber.Kind.SECRET) p.accent else p.fg, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Title(item.name)
             Label(
                 when (item.kind) {
-                    Chamber.Kind.NOTE -> dayText(item.added)
+                    Chamber.Kind.NOTE, Chamber.Kind.SECRET, Chamber.Kind.CHECKLIST -> "${item.kind.name} · ${dayText(item.added)}"
                     Chamber.Kind.AUDIO -> "${clockText(item.durationMs)} · ${dayText(item.added)}"
                     else -> "${sizeText(item.size)} · ${dayText(item.added)}"
                 },
@@ -724,9 +764,11 @@ private fun ChamberSettings(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val prefs by Chamber.prefs.collectAsState()
     val session by Chamber.session.collectAsState()
+    var chamberName by remember(prefs.name) { mutableStateOf(prefs.name) }
     var phrase by remember { mutableStateOf("") }
     var level by remember { mutableIntStateOf(session?.level ?: 1) }
     var wpm by remember { mutableIntStateOf(session?.wpm ?: 8) }
+    var tolerance by remember(prefs.wpmTolerance) { mutableStateOf(prefs.wpmTolerance) }
     var said by remember { mutableStateOf<String?>(null) }
     var backupSaid by remember { mutableStateOf<String?>(null) }
     var anotherSaid by remember { mutableStateOf<String?>(null) }
@@ -737,7 +779,7 @@ private fun ChamberSettings(onBack: () -> Unit) {
         if (uri != null) scope.launch {
             val k = incoming
             val problem = withContext(Dispatchers.IO) { Chamber.restore(uri, k.phrase, k.level, k.wpm) }
-            backupSaid = problem ?: "Brought in."
+            backupSaid = problem ?: "RESTORED"
             if (problem == null) k.phrase = ""
         }
     }
@@ -746,120 +788,151 @@ private fun ChamberSettings(onBack: () -> Unit) {
         Chamber.away = false
         if (uri != null) scope.launch {
             val ok = withContext(Dispatchers.IO) { Chamber.backup(uri) }
-            backupSaid = if (ok) "Saved." else "Couldn't save there."
+            backupSaid = if (ok) "EXPORTED .DOTVAULT" else "FAILED"
         }
     }
 
     Column(Modifier.fillMaxSize().imePadding()) {
-        ScreenHeader("CHAMBER SETTINGS", onBack)
+        ScreenHeader("SETTINGS", onBack)
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            // 1. Identity: Name + 5x5 Dot-Sigil
             Card {
-                Title("Change the way in")
-                Spacer(Modifier.height(12.dp))
-                PrivateBox(phrase, { phrase = it; said = null }, "New phrase")
+                Label("IDENTITY")
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.weight(1f)) {
+                        PrivateBox(chamberName, { chamberName = it }, "Chamber name")
+                    }
+                    DotButton("Save", enabled = chamberName.trim().isNotEmpty() && chamberName.trim() != prefs.name) {
+                        Chamber.setPrefs { it.copy(name = chamberName.trim().take(16)) }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Label("5×5 SIGIL")
+                Spacer(Modifier.height(10.dp))
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    SigilEditor(prefs.sigil) { next -> Chamber.setPrefs { it.copy(sigil = next) } }
+                }
+            }
+
+            // 2. Custom Knock Editor (Phrase + Brightness Zone + Speed + WPM Tolerance)
+            Card {
+                Label("CUSTOM KNOCK")
+                Spacer(Modifier.height(10.dp))
+                PrivateBox(phrase, { phrase = it; said = null }, "New Morse phrase")
                 if (Torch.maxLevel > 1) {
                     Spacer(Modifier.height(14.dp))
-                    Label("BRIGHTNESS · $level OF ${Torch.maxLevel}")
+                    Label("BRIGHTNESS · $level / ${Torch.maxLevel}")
                     val steps = (Torch.maxLevel - 1).coerceAtLeast(1)
-                    DotSlider((level - 1f) / steps, { f -> level = 1 + (f * steps).roundToInt() }, steps = steps, description = "Brightness the phrase needs")
+                    DotSlider((level - 1f) / steps, { f -> level = 1 + (f * steps).roundToInt() }, steps = steps, description = "Brightness zone")
                 }
                 Spacer(Modifier.height(14.dp))
                 Label("SPEED")
                 Spacer(Modifier.height(8.dp))
                 Segmented(Speeds, wpm, Modifier.fillMaxWidth()) { wpm = it }
+                Spacer(Modifier.height(14.dp))
+                Label("WPM TOLERANCE")
+                Spacer(Modifier.height(8.dp))
+                Segmented(
+                    Chamber.WpmTolerance.entries.map { it to it.label },
+                    tolerance,
+                    Modifier.fillMaxWidth(),
+                ) { tolerance = it }
                 Spacer(Modifier.height(12.dp))
-                HoldButton("Hold to change", Modifier.fillMaxWidth(), enabled = Chamber.weight(phrase) >= Chamber.MIN_PHRASE) {
+                HoldButton("Hold to rekey", Modifier.fillMaxWidth(), enabled = Chamber.weight(phrase) >= Chamber.MIN_PHRASE) {
                     val text = phrase
                     val at = level
                     val speed = wpm
+                    val tol = tolerance
                     scope.launch {
-                        val problem = withContext(Dispatchers.IO) { Chamber.rekey(text, at, speed) }
-                        said = problem ?: "Changed."
+                        val problem = withContext(Dispatchers.IO) { Chamber.rekey(text, at, speed, tol) }
+                        said = problem ?: "UPDATED"
                         if (problem == null) phrase = ""
                     }
                 }
                 said?.let {
                     Spacer(Modifier.height(10.dp))
-                    Body(it, color = p.accent, size = 13.sp)
+                    Label(it, color = p.accent)
                 }
             }
+
+            // 3. Physical Phone (4a) Security Reflexes
             Card {
-                SettingRow("Lock when I leave") {
-                    DotSwitch(prefs.lockOnLeave, "Lock when I leave") { on -> Chamber.setPrefs { it.copy(lockOnLeave = on) } }
+                Label("SECURITY REFLEXES")
+                Spacer(Modifier.height(6.dp))
+                SettingRow("Lock on background") {
+                    DotSwitch(prefs.lockOnLeave, "Lock on background") { on -> Chamber.setPrefs { it.copy(lockOnLeave = on) } }
                 }
                 Hairline()
-                Spacer(Modifier.height(10.dp))
-                Label("LOCK WHEN UNTOUCHED")
-                Spacer(Modifier.height(8.dp))
-                Segmented(listOf(0 to "Never", 1 to "1 min", 5 to "5 min"), prefs.idleMinutes, Modifier.fillMaxWidth()) { m ->
-                    Chamber.setPrefs { it.copy(idleMinutes = m) }
+                SettingRow("Face-down slam-lock") {
+                    DotSwitch(prefs.faceDownLock, "Face-down slam-lock") { on -> Chamber.setPrefs { it.copy(faceDownLock = on) } }
                 }
-                Spacer(Modifier.height(6.dp))
                 Hairline()
                 SettingRow("Shake to lock") {
                     DotSwitch(prefs.shakeToLock, "Shake to lock") { on -> Chamber.setPrefs { it.copy(shakeToLock = on) } }
                 }
+                Hairline()
+                Spacer(Modifier.height(10.dp))
+                Label("IDLE AUTO-LOCK")
+                Spacer(Modifier.height(8.dp))
+                Segmented(
+                    listOf(15 to "15s", 60 to "1m", 300 to "5m", 0 to "Never"),
+                    prefs.idleSeconds,
+                    Modifier.fillMaxWidth(),
+                ) { secs ->
+                    Chamber.setPrefs { it.copy(idleSeconds = secs) }
+                }
             }
+
+            // 4. Decoy Knock (seals a separate empty chamber slot)
             Card {
-                Title("Another chamber")
-                Spacer(Modifier.height(6.dp))
-                Body("Its own key, its own contents. Neither shows the other exists.", color = p.muted, size = 13.sp)
+                Label("DECOY KNOCK")
+                Spacer(Modifier.height(10.dp))
+                KeyFields(another, "Decoy phrase")
                 Spacer(Modifier.height(12.dp))
-                KeyFields(another, "Its phrase")
-                Spacer(Modifier.height(12.dp))
-                HoldButton("Hold to seal it", Modifier.fillMaxWidth(), enabled = another.ready) {
+                HoldButton("Hold to seal decoy", Modifier.fillMaxWidth(), enabled = another.ready) {
                     val k = another
                     scope.launch {
                         val problem = withContext(Dispatchers.IO) { Chamber.createAnother(k.phrase, k.level, k.wpm) }
-                        anotherSaid = problem ?: "Sealed. It opens from the torch with its own key."
+                        anotherSaid = problem ?: "DECOY SEALED"
                         if (problem == null) k.phrase = ""
                     }
                 }
                 anotherSaid?.let {
                     Spacer(Modifier.height(10.dp))
-                    Body(it, color = p.accent, size = 13.sp)
+                    Label(it, color = p.accent)
                 }
             }
+
+            // 5. Zero-Knowledge AES-GCM .dotvault Backup
             Card {
-                Title("Sealed backup")
-                Spacer(Modifier.height(6.dp))
-                Body("One locked file. Opens with today's phrase, brightness and speed.", color = p.muted, size = 13.sp)
-                Spacer(Modifier.height(12.dp))
-                DotButton("Save a sealed backup", Modifier.fillMaxWidth(), icon = Icons.OpenOut) {
+                Label("ZERO-KNOWLEDGE BACKUP")
+                Spacer(Modifier.height(10.dp))
+                DotButton("Export .dotvault", Modifier.fillMaxWidth(), icon = Icons.OpenOut) {
                     Chamber.away = true
-                    saver.launch("signal-log.bin")
+                    saver.launch("archive.dotvault")
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(14.dp))
                 Hairline()
                 Spacer(Modifier.height(14.dp))
-                Label("BRING ONE IN · ITS KEY")
+                Label("IMPORT .DOTVAULT")
                 Spacer(Modifier.height(10.dp))
-                KeyFields(incoming, "The backup's phrase")
+                KeyFields(incoming, "Backup phrase")
                 Spacer(Modifier.height(12.dp))
-                DotButton("Choose the backup", Modifier.fillMaxWidth(), enabled = incoming.phrase.isNotBlank()) {
+                DotButton("Import .dotvault", Modifier.fillMaxWidth(), enabled = incoming.phrase.isNotBlank()) {
                     Chamber.away = true
                     opener.launch(arrayOf("*/*"))
                 }
                 backupSaid?.let {
                     Spacer(Modifier.height(10.dp))
-                    Body(it, color = p.accent, size = 13.sp)
+                    Label(it, color = p.accent)
                 }
             }
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(Corner)
-                    .border(1.dp, p.accent, Corner)
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Label("NO WAY BACK IN", color = p.accent)
-                Body("Forget the way in, or uninstall, and it's gone. A sealed backup is the only spare.", size = 14.sp)
-            }
-            HoldButton("Hold to destroy this chamber", Modifier.fillMaxWidth()) {
+
+            HoldButton("Hold to erase chamber", Modifier.fillMaxWidth()) {
                 scope.launch { withContext(Dispatchers.IO) { Chamber.destroy() } }
             }
             Spacer(Modifier.height(20.dp))

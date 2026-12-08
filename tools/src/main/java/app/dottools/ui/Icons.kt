@@ -69,6 +69,22 @@ object Icons {
     val Whistle = line("whistle", "M9 9h11v3.5l-5.5 2A5.5 5.5 0 1 1 9 9zM9 14.5a1 1 0 1 0 0.01 0")
     val Field = line("field", "M6 5v9a6 6 0 0 0 12 0V5h-3.5v9a2.5 2.5 0 0 1-5 0V5zM6 9h3.5M14.5 9h3.5")
     val Seismo = line("seismo", "M2 12h4l2-5 3 11 3-13 2.5 9 1.5-2h4")
+    val Settings = line(
+        "settings",
+        "M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6zM12 3.5h0.01M12 20.5h0.01M3.5 12h0.01M20.5 12h0.01M6 6h0.01M18 18h0.01M18 6h0.01M6 18h0.01",
+        width = 2.4f,
+    )
+    val Rpm = line("rpm", "M12 4a8 8 0 1 0 8 8M12 12l5-5M12 12h0.01M17.5 4.5h0.01M20 8.5h0.01")
+    val Watt = line("watt", "M13 3L5 14h6l-1 7 9-11h-6z")
+    val Loupe = line("loupe", "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14zM16.2 16.2L20.5 20.5M11 8v6M8 11h6")
+    val Spectrum = line("spectrum", "M3 16v3M7 11v8M11 6v13M15 9v10M19 13v6M21 16v3", width = 1.9f)
+    val Weather = line("weather", "M7 18h10a4 4 0 0 0 0-8a5.5 5.5 0 0 0-10.6-1.4A3.8 3.8 0 0 0 7 18z")
+    val Chroma = line("chroma", "M12 3c-3 4.8-6 8-6 11a6 6 0 1 0 12 0c0-3-3-6.2-6-11zM12 14h0.01")
+    val Scan = line("scan", "M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M5 12h14")
+    val Buzzer = line("buzzer", "M12 5a5 5 0 0 0-5 5v4l-2 2h14l-2-2v-4a5 5 0 0 0-5-5zM10 19a2 2 0 0 0 4 0")
+    val Glyph = line("glyph", "M12 3v2M12 7v2M12 11v2M12 15v2M12 19v2", width = 2.6f)
+    val Key = line("key", "M8 15a4 4 0 1 1 3.5-2l8.5 0v3M17 13v3")
+    val Checklist = line("checklist", "M4 7l2 2 3-3M12 7h8M4 13l2 2 3-3M12 13h8M4 19h2M12 19h8")
 
     fun of(id: ToolId): ImageVector = when (id) {
         ToolId.COMPASS -> Compass
@@ -89,5 +105,11 @@ object Icons {
         ToolId.WHISTLE -> Whistle
         ToolId.FIELD -> Field
         ToolId.SEISMO -> Seismo
+        ToolId.RPM -> Rpm
+        ToolId.POWER -> Watt
+        ToolId.LOUPE -> Loupe
+        ToolId.SPECTRUM -> Spectrum
+        ToolId.WEATHER -> Weather
+        ToolId.CHROMA -> Chroma
     }
 }

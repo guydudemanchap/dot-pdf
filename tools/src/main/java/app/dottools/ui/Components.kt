@@ -176,42 +176,10 @@ fun DotButton(
     }
 }
 
-/** Inline choice, never a dialog. Each change clicks like a detent. */
+/** Inline choice, never a dialog. Elastic sliding pill with tactile detent. */
 @Composable
 fun <T> Segmented(options: List<Pair<T, String>>, selected: T, modifier: Modifier = Modifier, onSelect: (T) -> Unit) {
-    val p = LocalPalette.current
-    val view = LocalView.current
-    val tonal = isTonal()
-    val outer = if (tonal) CircleShape else RoundedCornerShape(10.dp)
-    val inner = if (tonal) CircleShape else SmallCorner
-    Row(
-        modifier
-            .clip(outer)
-            .background(if (tonal) p.raise else p.surface)
-            .then(if (tonal) Modifier else Modifier.border(1.dp, p.line, outer))
-            .padding(3.dp),
-    ) {
-        options.forEach { (value, label) ->
-            val on = value == selected
-            val bg by animateColorAsState(if (on) p.accent else Color.Transparent, label = "seg")
-            Box(
-                Modifier
-                    .weight(1f)
-                    .height(40.dp)
-                    .clip(inner)
-                    .background(bg)
-                    .clickable {
-                        if (!on) {
-                            Haptics.play(view, Touch.DETENT)
-                            onSelect(value)
-                        }
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Label(label, color = if (on) p.onAccent else p.muted)
-            }
-        }
-    }
+    SlidingDotSegmented(options = options, selected = selected, modifier = modifier, onSelect = onSelect)
 }
 
 @Composable
