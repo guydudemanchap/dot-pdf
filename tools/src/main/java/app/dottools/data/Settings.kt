@@ -34,13 +34,65 @@ enum class ToolId(val title: String) {
     SPECTRUM("Spectrum"),
     WEATHER("Weather"),
     CHROMA("Chroma"),
+    TONE("Tone"),
+    PROTRACTOR("Angle"),
+    PING("Ping"),
     ;
 
     companion object {
-        val defaultPanel = listOf(COMPASS, LEVEL, RULER, TORCH, TIMER, STOPWATCH, METRONOME, TUNER, CONVERTER, GPS, LIGHT, COUNTER, RPM, POWER, LOUPE, SPECTRUM, WEATHER, CHROMA)
+        val defaultPanel = listOf(
+            COMPASS, LEVEL, RULER, TORCH, TIMER, STOPWATCH, METRONOME, TUNER, CONVERTER,
+            GPS, LIGHT, COUNTER, RPM, POWER, LOUPE, SPECTRUM, WEATHER, CHROMA, TONE, PROTRACTOR, PING,
+        )
 
         /** Added in the second round; existing panels get them appended once. */
         val roundTwo = listOf(TIMER, STOPWATCH, METRONOME, TUNER, CONVERTER)
+    }
+}
+
+enum class ShelfOpenMode(val label: String) {
+    COMPACT("Pill"),
+    EXPANDED("Drawer"),
+    SMART_PULL("Smart"),
+}
+
+enum class QuickAction(val title: String) {
+    SCAN("Scan"),
+    BUZZER("Buzzer"),
+    GLYPH("Glyph"),
+}
+
+sealed interface QuickSlot {
+    data class Tool(val id: ToolId) : QuickSlot
+    data class Action(val action: QuickAction) : QuickSlot
+
+    fun encode(): String = when (this) {
+        is Tool -> "T:${id.name}"
+        is Action -> "A:${action.name}"
+    }
+
+    val title: String
+        get() = when (this) {
+            is Tool -> id.title
+            is Action -> action.title
+        }
+
+    companion object {
+        val defaults: List<QuickSlot> = listOf(
+            Tool(ToolId.TORCH),
+            Tool(ToolId.WHISTLE),
+            Tool(ToolId.RPM),
+            Action(QuickAction.SCAN),
+        )
+
+        fun decode(raw: String): QuickSlot? = when {
+            raw.startsWith("T:") -> ToolId.entries.firstOrNull { it.name == raw.removePrefix("T:") }?.let { Tool(it) }
+            raw.startsWith("A:") -> QuickAction.entries.firstOrNull { it.name == raw.removePrefix("A:") }?.let { Action(it) }
+            else -> null
+        }
+
+        val allChoices: List<QuickSlot>
+            get() = QuickAction.entries.map { Action(it) } + ToolId.entries.map { Tool(it) }
     }
 }
 
@@ -95,6 +147,14 @@ data class PanelConfig(
     val holdForTorch: Boolean = true,
     /** Tools that use the full height of the screen in the panel instead of the panel size. */
     val tall: Set<ToolId> = setOf(ToolId.RULER, ToolId.CONVERTER),
+    /** Default open behavior: Compact Pill, Expanded Drawer, or Smart Pull past haptic detent. */
+    val openMode: ShelfOpenMode = ShelfOpenMode.SMART_PULL,
+    /** Configurable 2..5 slots shown on the compact edge pill. */
+    val quickSlots: List<QuickSlot> = QuickSlot.defaults,
+    /** Modular visibility toggles for the expanded shelf drawer. */
+    val showTelemetry: Boolean = true,
+    val showGlyphStrip: Boolean = true,
+    val showActionRow: Boolean = true,
 )
 
 data class Place(val name: String, val lat: Double, val lon: Double, val time: Long)
@@ -160,6 +220,15 @@ object Settings {
             version < 2 -> savedTall + ToolId.CONVERTER
             else -> savedTall
         }
+        val savedQuick = p.getString("p.quickSlots", null)
+            ?.split(',')
+            ?.mapNotNull { QuickSlot.decode(it) }
+            ?.takeIf { it.size in 2..5 }
+            ?: d.quickSlots
+        val openMode = enumOr(p.getString("p.openMode", null), d.openMode)
+        val showTelemetry = p.getBoolean("p.showTelemetry", d.showTelemetry)
+        val showGlyphStrip = p.getBoolean("p.showGlyphStrip", d.showGlyphStrip)
+        val showActionRow = p.getBoolean("p.showActionRow", d.showActionRow)
         panel.value = PanelConfig(
             enabled = p.getBoolean("p.enabled", d.enabled),
             side = enumOr(p.getString("p.side", null), d.side),
@@ -175,12 +244,22 @@ object Settings {
             touchTick = p.getBoolean("p.touchTick", d.touchTick),
             holdForTorch = p.getBoolean("p.holdTorch", d.holdForTorch),
             tall = tall,
+            openMode = openMode,
+            quickSlots = savedQuick,
+            showTelemetry = showTelemetry,
+            showGlyphStrip = showGlyphStrip,
+            showActionRow = showActionRow,
         )
-        if (version < 2) {
+        if (version < 3) {
             p.edit()
-                .putInt("p.version", 2)
+                .putInt("p.version", 3)
                 .putString("p.tools", tools.joinToString(",") { it.name })
                 .putString("p.tall", tall.joinToString(",") { it.name })
+                .putString("p.openMode", openMode.name)
+                .putString("p.quickSlots", savedQuick.joinToString(",") { it.encode() })
+                .putBoolean("p.showTelemetry", showTelemetry)
+                .putBoolean("p.showGlyphStrip", showGlyphStrip)
+                .putBoolean("p.showActionRow", showActionRow)
                 .apply()
         }
         counter.value = p.getInt("counter", 0)
@@ -229,7 +308,9 @@ object Settings {
     }
 
     fun updatePanel(f: (PanelConfig) -> PanelConfig) {
-        val c = f(panel.value)
+        val c = f(panel.value).let { raw ->
+            raw.copy(quickSlots = raw.quickSlots.take(5).ifEmpty { QuickSlot.defaults })
+        }
         panel.value = c
         edit {
             putBoolean("p.enabled", c.enabled)
@@ -246,6 +327,11 @@ object Settings {
             putBoolean("p.touchTick", c.touchTick)
             putBoolean("p.holdTorch", c.holdForTorch)
             putString("p.tall", c.tall.joinToString(",") { it.name })
+            putString("p.openMode", c.openMode.name)
+            putString("p.quickSlots", c.quickSlots.joinToString(",") { it.encode() })
+            putBoolean("p.showTelemetry", c.showTelemetry)
+            putBoolean("p.showGlyphStrip", c.showGlyphStrip)
+            putBoolean("p.showActionRow", c.showActionRow)
         }
     }
 

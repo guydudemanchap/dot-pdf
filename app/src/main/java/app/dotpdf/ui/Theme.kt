@@ -12,19 +12,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import app.dotpdf.R
 
-/** Black base, warm hairlines, one matte orange. */
+/** Pure OLED black, graphite surfaces, crisp off-white ink, Nothing Red accent. */
 object Dot {
     val Bg = Color(0xFF000000)
-    val Surface = Color(0xFF0C0B0A)
-    val Raise = Color(0xFF161412)
-    val Line = Color(0xFF2A2622)
-    val Fg = Color(0xFFECE8E3)
-    val Muted = Color(0xFF8F8881)
-    val Dim = Color(0xFF2B2724)
-    val Accent = Color(0xFFD9652B)
-    val AccentSoft = Color(0x33D9652B)
+    val Surface = Color(0xFF141416)
+    val Raise = Color(0xFF1C1C20)
+    val Line = Color(0xFF28282C)
+    val Fg = Color(0xFFF0F0F2)
+    val Muted = Color(0xFF6E6E74)
+    val Dim = Color(0xFF2C2C30)
+    val Accent = Color(0xFFD71921)
+    val AccentSoft = Color(0x33D71921)
     val PaperSlot = Color(0xFFE7E4DF)
-    val Danger = Color(0xFFE5484D)
+    val Danger = Color(0xFFD71921)
 }
 
 val DotoFamily = FontFamily(Font(R.font.doto_bold, FontWeight.Bold))
@@ -53,9 +53,9 @@ object DotType {
 fun DotTheme(content: @Composable () -> Unit) {
     val scheme = darkColorScheme(
         primary = Dot.Accent,
-        onPrimary = Color.Black,
+        onPrimary = Color.White,
         secondary = Dot.Accent,
-        onSecondary = Color.Black,
+        onSecondary = Color.White,
         background = Dot.Bg,
         onBackground = Dot.Fg,
         surface = Dot.Surface,

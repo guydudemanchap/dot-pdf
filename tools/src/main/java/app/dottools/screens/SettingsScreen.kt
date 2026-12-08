@@ -150,6 +150,34 @@ fun SettingsScreen(
                 }
                 Spacer(Modifier.height(10.dp))
                 Hairline()
+                val iconVariant = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(app.dottools.data.ToolIcons.current(context)) }
+                SettingRow("App icon") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        app.dottools.data.ToolIcons.all.forEach { variant ->
+                            val on = variant == iconVariant.value
+                            Box(
+                                Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .border(2.dp, if (on) p.fg else Color.Transparent, CircleShape)
+                                    .padding(4.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(variant.dotArgb))
+                                    .semantics { contentDescription = "${variant.label} icon" }
+                                    .clickable {
+                                        if (!on) {
+                                            Haptics.play(view, Touch.CONFIRM)
+                                            runCatching {
+                                                app.dottools.data.ToolIcons.select(context, variant)
+                                                iconVariant.value = variant
+                                            }
+                                        }
+                                    },
+                            )
+                        }
+                    }
+                }
+                Hairline()
                 SettingRow("Full-screen tools") {
                     DotSwitch(style.fullScreenTools, "Full-screen tools") { v ->
                         Settings.updateStyle { it.copy(fullScreenTools = v) }

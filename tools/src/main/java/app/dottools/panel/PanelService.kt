@@ -78,6 +78,9 @@ class PanelState(first: ToolId) {
     var shown by mutableStateOf(false)
     var shelfMode by mutableStateOf(ShelfMode.COMPACT)
     var switcherOpen by mutableStateOf(false)
+    var editMode by mutableStateOf(false)
+    var editingSlotIndex by mutableStateOf<Int?>(null)
+    var editSavedPulse by mutableIntStateOf(0)
     var tool by mutableStateOf(first)
     var flash by mutableIntStateOf(0)
     var scanMissPulse by mutableIntStateOf(0)
@@ -354,12 +357,19 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         }
     }
 
+    private fun initialOpenShelfMode(): ShelfMode = when (Settings.panel.value.openMode) {
+        app.dottools.data.ShelfOpenMode.EXPANDED -> ShelfMode.EXPANDED
+        app.dottools.data.ShelfOpenMode.COMPACT, app.dottools.data.ShelfOpenMode.SMART_PULL -> ShelfMode.COMPACT
+    }
+
     private fun removePanel() {
         val v = panel ?: return
         panel = null
         state.shown = false
         state.switcherOpen = false
-        state.shelfMode = ShelfMode.COMPACT
+        state.editMode = false
+        state.editingSlotIndex = null
+        state.shelfMode = initialOpenShelfMode()
         syncHandleExclusion()
         try {
             wm.removeViewImmediate(v)
@@ -382,6 +392,10 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
     private fun settle(target: Float, velocity: Float = 0f) {
         anim?.cancel()
         state.switcherOpen = state.switcherOpen && target > 0f
+        if (target == 0f) {
+            state.editMode = false
+            state.editingSlotIndex = null
+        }
         anim = ui.launch {
             val spec = if (target > 0f) spring<Float>(dampingRatio = 0.72f, stiffness = 360f) else spring<Float>(dampingRatio = 1f, stiffness = 520f)
             animate(state.progress.floatValue, target, velocity, spec) { v, _ -> state.progress.floatValue = v }
@@ -439,7 +453,9 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         }
 
         override fun tap() {
-            state.shelfMode = ShelfMode.COMPACT
+            state.shelfMode = initialOpenShelfMode()
+            state.editMode = false
+            state.editingSlotIndex = null
             if (!ensurePanel()) return
             Log.i(TAG, "opened by a tap")
             feel(Touch.DETENT)
@@ -449,14 +465,19 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         override fun dragStart() {
             anim?.cancel()
             armed = false
-            state.shelfMode = ShelfMode.COMPACT
+            state.shelfMode = initialOpenShelfMode()
+            state.editMode = false
+            state.editingSlotIndex = null
             ensurePanel()
         }
 
         override fun drag(dx: Float) {
             val p = rubber(dx / panelWidthPx())
             state.progress.floatValue = p
-            if (p > 0.78f && state.shelfMode == ShelfMode.COMPACT) {
+            if (Settings.panel.value.openMode == app.dottools.data.ShelfOpenMode.SMART_PULL &&
+                p > 0.72f &&
+                state.shelfMode == ShelfMode.COMPACT
+            ) {
                 state.shelfMode = ShelfMode.EXPANDED
                 feel(Touch.CONFIRM)
             }
@@ -487,7 +508,7 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         }
 
         override fun panelDrag(dxOutward: Float) {
-            if (dxOutward < -48f && state.shelfMode == ShelfMode.COMPACT) {
+            if (dxOutward < -44f && state.shelfMode == ShelfMode.COMPACT && !state.editMode) {
                 state.shelfMode = ShelfMode.EXPANDED
                 feel(Touch.CONFIRM)
             }
@@ -507,6 +528,13 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         }
 
         override fun close() {
+            if (state.editMode) {
+                state.editMode = false
+                state.editingSlotIndex = null
+                state.editSavedPulse++
+                feel(Touch.CONFIRM)
+                return
+            }
             Log.i(TAG, "closed by a tap outside or the app")
             settle(0f)
         }
@@ -514,11 +542,15 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         override fun setShelfMode(mode: ShelfMode) {
             state.shelfMode = mode
             state.switcherOpen = false
+            state.editMode = false
+            state.editingSlotIndex = null
             feel(Touch.DETENT)
         }
 
         override fun pick(tool: ToolId) {
             state.switcherOpen = false
+            state.editMode = false
+            state.editingSlotIndex = null
             state.tool = tool
             state.shelfMode = ShelfMode.TOOL
             feel(Touch.DETENT)
@@ -530,7 +562,10 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
             feel(Touch.TICK)
         }
 
-        override fun openTool(tool: ToolId) = launchApp { putExtra(MainActivity.EXTRA_TOOL, tool.name) }
+        override fun openTool(tool: ToolId) = launchApp {
+            putExtra(MainActivity.EXTRA_TOOL, tool.name)
+            putExtra(MainActivity.EXTRA_FROM_SHELF, true)
+        }
 
         override fun openSettings() = launchApp { putExtra(MainActivity.EXTRA_SCREEN, MainActivity.SCREEN_PANEL) }
 

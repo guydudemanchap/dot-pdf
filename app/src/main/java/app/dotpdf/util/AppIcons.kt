@@ -10,19 +10,29 @@ import app.dotpdf.R
 data class AppIcon(
     val alias: String,
     val name: String,
-    @DrawableRes val foreground: Int,
+    @param:DrawableRes val foreground: Int,
+    val dotArgb: Long = 0xFFD71921,
     val enabledByDefault: Boolean = false,
 )
 
 object AppIcons {
-    val all = listOf(
-        AppIcon("MainActivity", "Fold + Mark", R.drawable.ic_icon_foldmark_fg, enabledByDefault = true),
+    /** 4 matching accent-color presets (Nothing Red, Pure White, Signal Amber, OLED Minimal). */
+    val colorVariants = listOf(
+        AppIcon("MainActivity", "Red", R.drawable.ic_icon_foldmark_fg, dotArgb = 0xFFD71921, enabledByDefault = true),
+        AppIcon("IconWhite", "White", R.drawable.ic_icon_color_white_fg, dotArgb = 0xFFF0F0F2),
+        AppIcon("IconAmber", "Amber", R.drawable.ic_icon_color_amber_fg, dotArgb = 0xFFF59E0B),
+        AppIcon("IconOled", "OLED", R.drawable.ic_icon_color_oled_fg, dotArgb = 0xFF3A3A40),
+    )
+
+    val shapes = listOf(
         AppIcon("IconFold", "Fold", R.drawable.ic_icon_fold_fg),
         AppIcon("IconMark", "Mark", R.drawable.ic_icon_mark_fg),
         AppIcon("IconDee", "D.", R.drawable.ic_icon_dee_fg),
         AppIcon("IconPdf", "PDF.", R.drawable.ic_icon_pdf_fg),
         AppIcon("IconSheet", "Sheet", R.drawable.ic_icon_sheet_fg),
     )
+
+    val all = colorVariants + shapes
 
     private fun component(context: Context, icon: AppIcon) =
         ComponentName(context.packageName, "app.dotpdf.${icon.alias}")

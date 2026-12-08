@@ -102,13 +102,13 @@ fun MergeScreen(initial: List<Uri>, onBack: () -> Unit, onDone: (String) -> Unit
         Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconTap(DotIcons.Back, "Back", onClick = onBack)
             Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
-                Text("Merge PDFs", style = DotType.title)
-                Label("${items.size} files · top to bottom")
+                Text("Merge", style = DotType.title)
+                Label("${items.size} FILES")
             }
         }
         Hairline()
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Label("Name of the new PDF")
+            Label("NAME")
             DotField(name, { name = it }, Modifier.fillMaxWidth())
         }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 18.dp)) {

@@ -60,6 +60,9 @@ fun ToolContent(id: ToolId, env: ToolEnv, modifier: Modifier = Modifier) {
             ToolId.SPECTRUM -> SpectrumTool(env)
             ToolId.WEATHER -> WeatherTool(env)
             ToolId.CHROMA -> ChromaTool(env)
+            ToolId.TONE -> ToneTool(env)
+            ToolId.PROTRACTOR -> ProtractorTool(env)
+            ToolId.PING -> PingTool(env)
         }
     }
 }

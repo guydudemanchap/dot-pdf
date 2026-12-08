@@ -85,6 +85,10 @@ object Icons {
     val Glyph = line("glyph", "M12 3v2M12 7v2M12 11v2M12 15v2M12 19v2", width = 2.6f)
     val Key = line("key", "M8 15a4 4 0 1 1 3.5-2l8.5 0v3M17 13v3")
     val Checklist = line("checklist", "M4 7l2 2 3-3M12 7h8M4 13l2 2 3-3M12 13h8M4 19h2M12 19h8")
+    val Tone = line("tone", "M3 12c2-6 4-6 6 0s4 6 6 0 4-6 6 0")
+    val Protractor = line("protractor", "M4 18h16M4 18a8 8 0 0 1 16 0M12 18l5-5M12 18h0.01")
+    val Ping = line("ping", "M4 17a10 10 0 0 1 16 0M7.5 14.5a6 6 0 0 1 9 0M12 18h0.01", width = 2f)
+    val Edit = line("edit", "M4 20h4l11-11-4-4L4 16v4zM13.5 6.5l4 4")
 
     fun of(id: ToolId): ImageVector = when (id) {
         ToolId.COMPASS -> Compass
@@ -111,5 +115,17 @@ object Icons {
         ToolId.SPECTRUM -> Spectrum
         ToolId.WEATHER -> Weather
         ToolId.CHROMA -> Chroma
+        ToolId.TONE -> Tone
+        ToolId.PROTRACTOR -> Protractor
+        ToolId.PING -> Ping
+    }
+
+    fun ofSlot(slot: app.dottools.data.QuickSlot): ImageVector = when (slot) {
+        is app.dottools.data.QuickSlot.Tool -> of(slot.id)
+        is app.dottools.data.QuickSlot.Action -> when (slot.action) {
+            app.dottools.data.QuickAction.SCAN -> Scan
+            app.dottools.data.QuickAction.BUZZER -> Buzzer
+            app.dottools.data.QuickAction.GLYPH -> Glyph
+        }
     }
 }

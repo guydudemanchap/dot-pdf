@@ -28,7 +28,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -44,7 +46,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.dottools.data.PanelConfig
+import app.dottools.data.QuickSlot
 import app.dottools.data.Settings
+import app.dottools.data.ShelfOpenMode
 import app.dottools.data.Side
 import app.dottools.data.Thickness
 import app.dottools.data.ToolId
@@ -54,6 +58,7 @@ import app.dottools.ui.Card
 import app.dottools.ui.DotButton
 import app.dottools.ui.DotSlider
 import app.dottools.ui.DotSwitch
+import app.dottools.ui.Hairline
 import app.dottools.ui.Haptics
 import app.dottools.ui.Icons
 import app.dottools.ui.Label
@@ -75,6 +80,7 @@ fun PanelSettingsScreen(onBack: () -> Unit, requestPermissions: (Array<String>) 
     val canDraw = remember(tick) { Settings.canDrawOverlays(context) }
     val location = rememberGranted(Manifest.permission.ACCESS_FINE_LOCATION)
     val mic = rememberGranted(Manifest.permission.RECORD_AUDIO)
+    var editingQuickIdx by remember { mutableStateOf<Int?>(null) }
 
     fun update(f: (PanelConfig) -> PanelConfig) = Settings.updatePanel(f)
 
@@ -89,10 +95,18 @@ fun PanelSettingsScreen(onBack: () -> Unit, requestPermissions: (Array<String>) 
                 SettingRow("Edge shelf", if (cfg.enabled) cfg.side.name else "OFF") {
                     DotSwitch(cfg.enabled, "Edge shelf", onPanelToggle)
                 }
+                Hairline()
+                Control("Open mode") {
+                    Segmented(
+                        ShelfOpenMode.entries.map { it to it.label },
+                        cfg.openMode,
+                        Modifier.fillMaxWidth(),
+                    ) { m -> update { it.copy(openMode = m) } }
+                }
             }
             if (cfg.enabled && !canDraw) {
                 Card(Modifier.border(1.dp, p.accent, app.dottools.ui.cardShape())) {
-                    SettingRow("Overlay permission") {
+                    SettingRow("Overlay") {
                         DotButton("Allow", primary = true) {
                             runCatching {
                                 context.startActivity(
@@ -102,6 +116,115 @@ fun PanelSettingsScreen(onBack: () -> Unit, requestPermissions: (Array<String>) 
                             }
                         }
                     }
+                }
+            }
+
+            // ── QUICK SHELF (2..5 SLOTS) ──
+            Label("QUICK PILL · ${cfg.quickSlots.size}", Modifier.padding(top = 8.dp))
+            Card {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    cfg.quickSlots.forEachIndexed { idx, slot ->
+                        val active = editingQuickIdx == idx
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clip(CircleShape)
+                                .background(if (active) p.accent else p.raise)
+                                .clickable {
+                                    Haptics.play(view, Touch.DETENT)
+                                    editingQuickIdx = if (active) null else idx
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.ofSlot(slot), slot.title, tint = if (active) p.onAccent else p.fg, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                    if (cfg.quickSlots.size < 5) {
+                        Box(
+                            Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(p.raise)
+                                .clickable {
+                                    Haptics.play(view, Touch.DETENT)
+                                    val unused = QuickSlot.allChoices.firstOrNull { it !in cfg.quickSlots } ?: QuickSlot.Tool(ToolId.COMPASS)
+                                    update { c -> c.copy(quickSlots = (c.quickSlots + unused).take(5)) }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Plus, "Add slot", tint = p.accent, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    if (cfg.quickSlots.size > 2) {
+                        Box(
+                            Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(p.raise)
+                                .clickable {
+                                    Haptics.play(view, Touch.TICK)
+                                    editingQuickIdx = null
+                                    update { c -> c.copy(quickSlots = c.quickSlots.dropLast(1)) }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Minus, "Remove slot", tint = p.muted, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+                val idx = editingQuickIdx
+                if (idx != null && idx in cfg.quickSlots.indices) {
+                    Spacer(Modifier.height(12.dp))
+                    Hairline()
+                    Spacer(Modifier.height(10.dp))
+                    QuickSlot.allChoices.chunked(6).forEach { row ->
+                        Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            row.forEach { slot ->
+                                val on = cfg.quickSlots[idx] == slot
+                                Box(
+                                    Modifier
+                                        .weight(1f)
+                                        .height(42.dp)
+                                        .clip(CircleShape)
+                                        .background(if (on) p.accent else p.raise)
+                                        .clickable {
+                                            Haptics.play(view, Touch.DETENT)
+                                            update { c ->
+                                                val next = c.quickSlots.toMutableList()
+                                                next[idx] = slot
+                                                c.copy(quickSlots = next)
+                                            }
+                                            editingQuickIdx = null
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.ofSlot(slot), slot.title, tint = if (on) p.onAccent else p.fg, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                            repeat(6 - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                }
+            }
+
+            // ── EXPANDED MODULES ──
+            Label("EXPANDED MODULES", Modifier.padding(top = 8.dp))
+            Card {
+                SettingRow("Telemetry strip") {
+                    DotSwitch(cfg.showTelemetry, "Telemetry strip") { v -> update { it.copy(showTelemetry = v) } }
+                }
+                Hairline()
+                SettingRow("Glyph A1–A6 strip") {
+                    DotSwitch(cfg.showGlyphStrip, "Glyph strip") { v -> update { it.copy(showGlyphStrip = v) } }
+                }
+                Hairline()
+                SettingRow("Buzzer & Scan row") {
+                    DotSwitch(cfg.showActionRow, "Action row") { v -> update { it.copy(showActionRow = v) } }
                 }
             }
 

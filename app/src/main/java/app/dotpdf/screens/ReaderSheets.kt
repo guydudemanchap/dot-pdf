@@ -90,7 +90,7 @@ fun DotSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
             onChange(it)
         },
         colors = SwitchDefaults.colors(
-            checkedThumbColor = Color.Black,
+            checkedThumbColor = Color.White,
             checkedTrackColor = Dot.Accent,
             checkedBorderColor = Dot.Accent,
             uncheckedThumbColor = Dot.Muted,
@@ -118,19 +118,19 @@ fun FindSheet(
     SheetSurface("Find", onClose) {
         Column(Modifier.padding(horizontal = 18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DotField(query, onQueryChange, Modifier.weight(1f), placeholder = "Words in this PDF", imeAction = ImeAction.Search, onDone = onSearch)
+                DotField(query, onQueryChange, Modifier.weight(1f), placeholder = "Search", imeAction = ImeAction.Search, onDone = onSearch)
                 DotButton("Find", primary = true, enabled = query.isNotBlank(), onClick = onSearch)
             }
             Spacer(Modifier.height(10.dp))
             val matches = results.sumOf { it.count }
             val status = when {
-                searching -> "Searching page $progress of $total · $matches found"
-                query.isBlank() -> "Type a word, then tap Find"
-                results.isEmpty() && progress > 0 -> "No matches. Scanned PDFs have no text to search."
+                searching -> "$progress / $total · $matches"
+                query.isBlank() -> ""
+                results.isEmpty() && progress > 0 -> "0 MATCHES"
                 results.isEmpty() -> ""
-                else -> "$matches ${if (matches == 1) "match" else "matches"} on ${results.size} ${if (results.size == 1) "page" else "pages"}"
+                else -> "$matches · ${results.size}P"
             }
-            Label(status)
+            if (status.isNotEmpty()) Label(status)
             Spacer(Modifier.height(6.dp))
             Hairline()
         }
@@ -153,7 +153,7 @@ fun FindSheet(
         }
         if (results.isNotEmpty() && !searching) {
             Row(Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
-                DotButton("Clear highlights", onClick = onClear)
+                DotButton("Clear", onClick = onClear)
             }
         }
     }
@@ -222,8 +222,8 @@ fun IndexSheet(
             IndexTab.CONTENTS -> {
                 val entries = outline
                 when {
-                    entries == null -> Label("Reading contents", Modifier.padding(18.dp))
-                    entries.isEmpty() -> Text("This PDF has no contents list. Use Pages to jump by thumbnail.", style = DotType.small, modifier = Modifier.padding(18.dp))
+                    entries == null -> Label("LOADING", Modifier.padding(18.dp))
+                    entries.isEmpty() -> Label("NO CONTENTS", Modifier.padding(18.dp))
                     else -> LazyColumn(Modifier.weight(1f, fill = false), contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp)) {
                         items(entries) { it2 ->
                             Row(
@@ -245,7 +245,7 @@ fun IndexSheet(
                     Modifier.fillMaxWidth().padding(start = 18.dp, end = 12.dp, top = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Label("Tap to jump · hold for page actions", Modifier.weight(1f))
+                    Label("${view.pageCount} PAGES", Modifier.weight(1f))
                     DotButton("Organize", icon = DotIcons.Pages, onClick = onOrganize)
                 }
                 LazyVerticalGrid(
@@ -272,7 +272,7 @@ fun IndexSheet(
             }
             IndexTab.MARKS -> {
                 if (marks.isEmpty()) {
-                    Text("No marks yet. Tap the bookmark at the top of the screen to mark the page you’re on.", style = DotType.small, modifier = Modifier.padding(18.dp))
+                    Label("NO MARKS", Modifier.padding(18.dp))
                 } else {
                     LazyColumn(Modifier.weight(1f, fill = false), contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp)) {
                         items(marks, key = { it.page }) { m ->
@@ -281,7 +281,7 @@ fun IndexSheet(
                                 Box(Modifier.clip(BtnShape).clickable { onJump(m.page) }.padding(6.dp)) {
                                     DotsText(pad2(m.page + 1), size = 20, color = Dot.Accent)
                                 }
-                                DotField(note, { note = it; onNote(m.page, it) }, Modifier.weight(1f), placeholder = "Add a note")
+                                DotField(note, { note = it; onNote(m.page, it) }, Modifier.weight(1f), placeholder = "Note")
                                 IconTap(DotIcons.Close, "Remove mark") { onRemoveMark(m.page) }
                             }
                         }
@@ -358,19 +358,19 @@ fun MoreSheet(
                 .padding(horizontal = 18.dp)
                 .padding(bottom = 10.dp),
         ) {
-            if (hasForm) SheetRow(DotIcons.Form, "Fill form", hint = "Type into this PDF’s fields and tick its boxes", onClick = onForm)
-            SheetRow(DotIcons.Pages, "Organize pages", hint = "Drag to reorder, rotate, copy, delete, extract, add pages", onClick = onPages)
-            SheetRow(DotIcons.Speaker, if (reading) "Stop reading" else "Read aloud", hint = "Reads from this page onward", onClick = onRead)
-            SheetRow(DotIcons.Moon, "Night pages", hint = "White pages turn black, easier at night and on battery", trailing = { DotSwitch(night, onNight) }) { onNight(!night) }
-            SheetRow(DotIcons.Screen, "Keep screen on", hint = "Stops the screen dimming while you read", trailing = { DotSwitch(keepOn, onKeepOn) }) { onKeepOn(!keepOn) }
-            SheetRow(DotIcons.Eye, "Focus mode", hint = "Hide the bars. Tap a page to bring them back", onClick = onFocus)
+            if (hasForm) SheetRow(DotIcons.Form, "Fill form", onClick = onForm)
+            SheetRow(DotIcons.Pages, "Organize pages", onClick = onPages)
+            SheetRow(DotIcons.Speaker, if (reading) "Stop reading" else "Read aloud", onClick = onRead)
+            SheetRow(DotIcons.Moon, "Night pages", trailing = { DotSwitch(night, onNight) }) { onNight(!night) }
+            SheetRow(DotIcons.Screen, "Keep screen on", trailing = { DotSwitch(keepOn, onKeepOn) }) { onKeepOn(!keepOn) }
+            SheetRow(DotIcons.Eye, "Focus mode", onClick = onFocus)
             Hairline(Modifier.padding(vertical = 4.dp))
-            SheetRow(DotIcons.Compress, "Compress", hint = "Shrink the photos inside. Saved as a new copy", onClick = onCompress)
-            SheetRow(DotIcons.Lock, "Lock with password", hint = "Make a protected copy to send", onClick = onLock)
+            SheetRow(DotIcons.Compress, "Compress", onClick = onCompress)
+            SheetRow(DotIcons.Lock, "Lock with password", onClick = onLock)
             SheetRow(DotIcons.Share, "Share", onClick = onShare)
-            SheetRow(DotIcons.Export, "Save to Files", hint = "Put a copy anywhere on your phone", onClick = onExport)
-            SheetRow(DotIcons.Print, "Print", hint = "Any printer on your Wi-Fi, or Save as PDF", onClick = onPrint)
-            if (hasOriginal) SheetRow(DotIcons.Restore, "Restore original", hint = "Undo every saved edit to this PDF", onClick = onRestore)
+            SheetRow(DotIcons.Export, "Save to Files", onClick = onExport)
+            SheetRow(DotIcons.Print, "Print", onClick = onPrint)
+            if (hasOriginal) SheetRow(DotIcons.Restore, "Restore original", onClick = onRestore)
         }
     }
 }
@@ -391,11 +391,8 @@ fun FormSheet(file: File, version: Int, onSave: (Map<String, String>, Boolean) -
     SheetSurface("Fill form", onClose) {
         val list = fields
         when {
-            list == null -> Label("Reading form fields", Modifier.padding(18.dp))
-            list.none { !it.readOnly } -> Text(
-                "This PDF has no fields you can fill. Use Edit, then Text, to type anywhere on the page instead.",
-                style = DotType.small, modifier = Modifier.padding(18.dp),
-            )
+            list == null -> Label("LOADING", Modifier.padding(18.dp))
+            list.none { !it.readOnly } -> Label("NO FORM FIELDS", Modifier.padding(18.dp))
             else -> {
                 LazyColumn(Modifier.weight(1f, fill = false), contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp)) {
                     items(list.filter { !it.readOnly }, key = { it.name }) { f ->
@@ -408,10 +405,7 @@ fun FormSheet(file: File, version: Int, onSave: (Map<String, String>, Boolean) -
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Lock answers", style = DotType.body)
-                        Text("Nobody can change them afterwards", style = DotType.small)
-                    }
+                    Text("Flatten", style = DotType.body, modifier = Modifier.weight(1f))
                     DotSwitch(flatten) { flatten = it }
                 }
                 Row(Modifier.padding(horizontal = 18.dp).padding(bottom = 14.dp)) {
@@ -428,7 +422,7 @@ private fun FieldEditor(f: FormField, value: String, onChange: (String) -> Unit)
         when (f.kind) {
             FieldKind.TEXT -> {
                 Label(f.label)
-                DotField(value, onChange, Modifier.fillMaxWidth(), placeholder = "Type here", singleLine = !f.multiline)
+                DotField(value, onChange, Modifier.fillMaxWidth(), placeholder = "Value", singleLine = !f.multiline)
             }
             FieldKind.CHECK -> Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(f.label, style = DotType.body, modifier = Modifier.weight(1f))
@@ -453,19 +447,15 @@ fun SignaturesSheet(dir: File, onPick: (String) -> Unit, onNew: () -> Unit, onPh
     var files by remember {
         mutableStateOf(dir.listFiles { f -> f.name.endsWith(".png") }?.sortedByDescending { it.lastModified() } ?: emptyList())
     }
-    SheetSurface("Sign or insert", onClose) {
+    SheetSurface("Sign", onClose) {
         Column(Modifier.padding(horizontal = 18.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                DotButton("New signature", Modifier.weight(1f), primary = true, icon = DotIcons.Sign, onClick = onNew)
-                DotButton("Insert photo", Modifier.weight(1f), icon = DotIcons.Photo, onClick = onPhoto)
+                DotButton("New", Modifier.weight(1f), primary = true, icon = DotIcons.Sign, onClick = onNew)
+                DotButton("Photo", Modifier.weight(1f), icon = DotIcons.Photo, onClick = onPhoto)
             }
             Spacer(Modifier.height(14.dp))
-            Label(if (files.isEmpty()) "Saved signatures" else "Tap a signature to place it")
+            Label(if (files.isEmpty()) "NO SIGNATURES" else "SAVED · ${files.size}")
             Spacer(Modifier.height(8.dp))
-            if (files.isEmpty()) {
-                Text("No saved signatures yet. Draw one and it’s kept on this phone for next time.", style = DotType.small)
-                Spacer(Modifier.height(16.dp))
-            }
         }
         LazyColumn(Modifier.weight(1f, fill = false), contentPadding = PaddingValues(horizontal = 18.dp, vertical = 4.dp)) {
             items(files, key = { it.path }) { f ->

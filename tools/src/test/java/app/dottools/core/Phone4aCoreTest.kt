@@ -1,10 +1,17 @@
 package app.dottools.core
 
+import app.dottools.data.QuickAction
+import app.dottools.data.QuickSlot
+import app.dottools.data.ToolId
+import app.dottools.engine.SignalAudio
 import app.dottools.tools.ChromaSample
 import app.dottools.tools.PowerTelemetry
+import app.dottools.tools.ProtractorMath
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
 
 class Phone4aCoreTest {
     @Test
@@ -12,7 +19,7 @@ class Phone4aCoreTest {
         val pcm = SpectrumFft.sinePcm(freqHz = 440.0, sampleRate = 44_100, size = SpectrumFft.SIZE, amp = 0.8)
         val frame = SpectrumFft.analyze(pcm, sampleRate = 44_100, a4Hz = 440f)
         assertEquals(SpectrumFft.BANDS, frame.bands.size)
-        assertTrue("Expected ~440 Hz, got ${frame.peakHz}", kotlin.math.abs(frame.peakHz - 440f) < 12f)
+        assertTrue("Expected ~440 Hz, got ${frame.peakHz}", abs(frame.peakHz - 440f) < 12f)
         assertEquals("A4", frame.peakNote)
     }
 
@@ -20,7 +27,7 @@ class Phone4aCoreTest {
     fun spectrumFftDetects1kHzAndPopulatesBands() {
         val pcm = SpectrumFft.sinePcm(freqHz = 1000.0, sampleRate = 44_100, size = SpectrumFft.SIZE, amp = 0.8)
         val frame = SpectrumFft.analyze(pcm, sampleRate = 44_100)
-        assertTrue("Expected ~1000 Hz, got ${frame.peakHz}", kotlin.math.abs(frame.peakHz - 1000f) < 15f)
+        assertTrue("Expected ~1000 Hz, got ${frame.peakHz}", abs(frame.peakHz - 1000f) < 15f)
         assertTrue("At least one band should be strongly energized", frame.bands.max() > 0.7f)
     }
 
@@ -43,4 +50,64 @@ class Phone4aCoreTest {
         assertEquals("#FFFFFF", white.hex)
         assertTrue("Expected daylight CCT around 6500K, got ${white.cctKelvin}", white.cctKelvin in 5500..7500)
     }
+
+    @Test
+    fun quickSlotRoundTripsToolsAndActions() {
+        val slots = listOf(
+            QuickSlot.Tool(ToolId.TORCH),
+            QuickSlot.Tool(ToolId.PING),
+            QuickSlot.Action(QuickAction.SCAN),
+            QuickSlot.Action(QuickAction.BUZZER),
+            QuickSlot.Action(QuickAction.GLYPH),
+        )
+        for (slot in slots) {
+            val encoded = slot.encode()
+            val decoded = QuickSlot.decode(encoded)
+            assertEquals("Round-trip failed for $encoded", slot, decoded)
+        }
+        assertNull(QuickSlot.decode("X:UNKNOWN"))
+        assertNull(QuickSlot.decode("T:NONEXISTENT"))
+        assertEquals(4, QuickSlot.defaults.size)
+    }
+
+    @Test
+    fun protractorMathComputesInteriorAngleAndGrade() {
+        assertEquals(90f, ProtractorMath.interiorAngle(0f, 90f), 0.01f)
+        assertEquals(120f, ProtractorMath.interiorAngle(-150f, -30f), 0.01f)
+        assertEquals(20f, ProtractorMath.interiorAngle(350f, 10f), 0.01f)
+        assertEquals(180f, ProtractorMath.interiorAngle(0f, 180f), 0.01f)
+
+        val (pct45, ratio45) = ProtractorMath.gradeAndRatio(45f)
+        assertEquals("100.0%", pct45)
+        assertEquals("1:1.0", ratio45)
+
+        val (pct0, ratio0) = ProtractorMath.gradeAndRatio(0f)
+        assertEquals("0.0%", pct0)
+        assertEquals("FLAT", ratio0)
+
+        val (pct90, ratio90) = ProtractorMath.gradeAndRatio(90f)
+        assertEquals("∞%", pct90)
+        assertEquals("PLUMB", ratio90)
+    }
+
+    @Test
+    fun rescueChordSampleIsBoundedAndEnergized() {
+        var maxAbs = 0.0
+        var p1 = 0.0
+        var p2 = 0.0
+        var p3 = 0.0
+        var trill = 0.0
+        val sr = 44_100.0
+        for (i in 0 until 2048) {
+            p1 = (p1 + 2780.0 / sr) % 1.0
+            p2 = (p2 + 3140.0 / sr) % 1.0
+            p3 = (p3 + 3620.0 / sr) % 1.0
+            trill = (trill + 36.0 / sr) % 1.0
+            val s = SignalAudio.rescueChordSample(p1, p2, p3, trill)
+            assertTrue("Sample out of bounds: $s", s in -0.967..0.967)
+            if (abs(s) > maxAbs) maxAbs = abs(s)
+        }
+        assertTrue("Expected high RMS saturation peak > 0.85, got $maxAbs", maxAbs > 0.85)
+    }
 }
+

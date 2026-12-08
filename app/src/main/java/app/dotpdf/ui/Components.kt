@@ -45,8 +45,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.delay
 
-val BtnShape = RoundedCornerShape(6.dp)
-val BoxShape = RoundedCornerShape(8.dp)
+val BtnShape = CircleShape
+val BoxShape = RoundedCornerShape(18.dp)
 
 @Composable
 fun Label(text: String, modifier: Modifier = Modifier, color: Color = Dot.Muted) {
@@ -63,7 +63,7 @@ fun Hairline(modifier: Modifier = Modifier) {
     Box(modifier.fillMaxWidth().height(1.dp).background(Dot.Line))
 }
 
-/** Square-ish button with an uppercase mono label. */
+/** Pill button with an uppercase mono label. */
 @Composable
 fun DotButton(
     text: String,
@@ -74,16 +74,15 @@ fun DotButton(
     onClick: () -> Unit,
 ) {
     val bg = if (primary) Dot.Accent else Dot.Raise
-    val fg = if (primary) Color.Black else Dot.Fg
+    val fg = if (primary) Color.White else Dot.Fg
     Row(
         modifier
             .alpha(if (enabled) 1f else 0.4f)
-            .heightIn(min = 40.dp)
+            .heightIn(min = 42.dp)
             .clip(BtnShape)
             .background(bg)
-            .border(1.dp, if (primary) Dot.Accent else Dot.Line, BtnShape)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {

@@ -62,6 +62,7 @@ internal sealed interface Route {
 class MainActivity : ComponentActivity() {
     private val route = mutableStateOf<Route>(Route.Home)
     private val backToSettings = mutableStateOf(false)
+    private val openedFromShelf = mutableStateOf(false)
     private val awayGuard = Handler(Looper.getMainLooper())
     private val lockIfStillAway = Runnable { Chamber.lock() }
 
@@ -164,6 +165,7 @@ class MainActivity : ComponentActivity() {
 
     private fun open(intent: Intent?) {
         intent ?: return
+        openedFromShelf.value = intent.getBooleanExtra(EXTRA_FROM_SHELF, false)
         intent.getStringExtra(EXTRA_TOOL)?.let { name ->
             ToolId.entries.firstOrNull { it.name == name }?.let { route.value = Route.Tool(it) }
         }
@@ -173,6 +175,7 @@ class MainActivity : ComponentActivity() {
         }
         intent.removeExtra(EXTRA_TOOL)
         intent.removeExtra(EXTRA_SCREEN)
+        intent.removeExtra(EXTRA_FROM_SHELF)
     }
 
     /** Start or stop the panel to match the switch. Started from here, it can also use GPS and the mic. */
@@ -202,10 +205,18 @@ class MainActivity : ComponentActivity() {
     private fun App() {
         val current by route
         val style by Settings.style.collectAsState()
+        val panelCfg by Settings.panel.collectAsState()
+        val fromShelf by openedFromShelf
         LaunchedEffect(style.mode) { applyEdgeToEdge(style.mode == ThemeMode.DAY) }
+
+        // Hoisted above AnimatedContent so Home restores its exact pixel scroll position on Back.
+        val homeGridState = androidx.compose.runtime.saveable.rememberSaveable(
+            saver = androidx.compose.foundation.lazy.grid.LazyGridState.Saver,
+        ) { androidx.compose.foundation.lazy.grid.LazyGridState() }
 
         val home = {
             backToSettings.value = false
+            openedFromShelf.value = false
             route.value = Route.Home
         }
         val backFromSubSettings = {
@@ -238,14 +249,27 @@ class MainActivity : ComponentActivity() {
                         dampingRatio = Spring.DampingRatioMediumBouncy,
                         stiffness = Spring.StiffnessMediumLow,
                     )
-                    (fadeIn(tween(180)) + slideInHorizontally(slide) { if (forward) it / 12 else -it / 12 }) togetherWith fadeOut(tween(130))
+                    val offsetSign = when {
+                        fromShelf && targetState is Route.Tool -> if (panelCfg.side == app.dottools.data.Side.RIGHT) 1 else -1
+                        forward -> 1
+                        else -> -1
+                    }
+                    val divisor = if (fromShelf && targetState is Route.Tool) 4 else 12
+                    (fadeIn(tween(170)) + slideInHorizontally(slide) { offsetSign * (it / divisor) }) togetherWith fadeOut(tween(120))
                 },
                 label = "route",
             ) { r ->
                 when (r) {
                     Route.Home -> HomeScreen(
-                        onTool = { route.value = Route.Tool(it) },
-                        onSettings = { route.value = Route.Settings },
+                        gridState = homeGridState,
+                        onTool = {
+                            openedFromShelf.value = false
+                            route.value = Route.Tool(it)
+                        },
+                        onSettings = {
+                            openedFromShelf.value = false
+                            route.value = Route.Settings
+                        },
                     )
                     is Route.Tool -> ToolScreen(r.id, onBack = home, requestPermissions = { ask.launch(it) })
                     Route.Settings -> SettingsScreen(
@@ -275,6 +299,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_TOOL = "tool"
         const val EXTRA_SCREEN = "screen"
+        const val EXTRA_FROM_SHELF = "fromShelf"
         const val SCREEN_PANEL = "panel"
         private const val SCREEN_SETTINGS = "settings"
         private const val SCREEN_STYLE = "style"

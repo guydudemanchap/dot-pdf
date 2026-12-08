@@ -5,7 +5,9 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
+import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.LoudnessEnhancer
+import android.os.Build
 import android.os.Process
 import app.dottools.hardware.GlyphBridge
 import app.dottools.sensors.Torch
@@ -24,16 +26,17 @@ import kotlin.math.sin
 import kotlin.math.tanh
 
 /**
- * Pure-PCM in-phase dual-mono stereo synthesis engine for Nothing Phone (4a) dual speakers:
- *  1. Rescue Whistle — Fox-40 dual-tone pea-whistle (2850 + 3150 Hz) with 38 Hz AM trill,
- *     hard-clipped odd harmonics normalized to -0.3 dBFS, and LoudnessEnhancer (+10 dB).
- *  2. Siren Sweep — hard-driven in-phase square + sawtooth sweep across 1.8–3.8 kHz.
+ * Pure-PCM dead-in-phase dual-mono stereo synthesis engine for Nothing Phone (4a) dual speakers:
+ *  1. Rescue Whistle — 3-tone acoustic resonance chord (2780 + 3140 + 3620 Hz), soft-saturated
+ *     tanh(3.5 * x) with 36 Hz Fox-40 pea-trill, chained through LoudnessEnhancer (+1200 mB)
+ *     and DynamicsProcessing (API 28+ multi-band 0 dB ceiling limiter, fast attack).
+ *  2. Siren Sweep — sweeping 2400–4000 Hz soft-saturated dead-in-phase rescue siren.
  *  3. Speaker Water Eject — clean 165 Hz pulsed sine wave for IP64 grilles.
  *  4. Reference Pitch Pipe — clean pure sine synced to Settings.a4.
- *  5. 200 ms Emergency Buzzer — strictly in-phase dual-mono alternating dissonant pairs
- *     (2950 + 3670 Hz <-> 3300 + 4100 Hz) synced to 200 ms Flash + Glyph weave.
+ *  5. 200 ms Emergency Buzzer — alternating dissonant pairs synced to 200 ms Flash + Glyph weave.
  *
- * Alarm modes auto-max STREAM_ALARM on start and strictly restore prior volume on stop.
+ * Alarm modes route through USAGE_ALARM + CONTENT_TYPE_SONIFICATION on STREAM_ALARM with
+ * strict max-volume save/restore.
  */
 object SignalAudio {
     enum class Mode(val label: String) {
@@ -48,7 +51,7 @@ object SignalAudio {
     private const val NORM_CEILING = 0.966 // -0.3 dBFS
     private const val DC_ALPHA = 0.995
     private const val RAMP_SAMPLES = 352 // ~8 ms click-free attack/release
-    private const val ENHANCER_GAIN_MB = 1000 // +10 dB target gain
+    private const val ENHANCER_GAIN_MB = 1200 // +12 dB target gain
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -58,6 +61,12 @@ object SignalAudio {
     private val _buzzerStrobePhase = MutableStateFlow(false)
     val buzzerStrobePhase: StateFlow<Boolean> = _buzzerStrobePhase
 
+    private val _alarmMaxActive = MutableStateFlow(false)
+    val alarmMaxActive: StateFlow<Boolean> = _alarmMaxActive
+
+    private val _dspBoostActive = MutableStateFlow(false)
+    val dspBoostActive: StateFlow<Boolean> = _dspBoostActive
+
     private var audioManager: AudioManager? = null
     private val volumeLock = Any()
     private var savedAlarmVolume: Int? = null
@@ -66,6 +75,7 @@ object SignalAudio {
     private var audioThread: Thread? = null
     private var strobeJob: Job? = null
     @Volatile private var activeEnhancer: LoudnessEnhancer? = null
+    @Volatile private var activeLimiter: DynamicsProcessing? = null
 
     fun init(context: Context) {
         audioManager = context.applicationContext.getSystemService(AudioManager::class.java)
@@ -80,11 +90,13 @@ object SignalAudio {
                 }
                 val max = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
                 am.setStreamVolume(AudioManager.STREAM_ALARM, max, 0)
+                _alarmMaxActive.value = true
             }
         }
     }
 
     private fun restoreAlarmVolume() {
+        _alarmMaxActive.value = false
         val am = audioManager ?: return
         synchronized(volumeLock) {
             val prev = savedAlarmVolume ?: return
@@ -95,19 +107,69 @@ object SignalAudio {
         }
     }
 
-    private fun attachEnhancer(track: AudioTrack): LoudnessEnhancer? = runCatching {
-        LoudnessEnhancer(track.audioSessionId).apply {
-            setTargetGain(ENHANCER_GAIN_MB)
-            enabled = true
-        }.also { activeEnhancer = it }
-    }.getOrNull()
+    private data class DspChain(
+        val enhancer: LoudnessEnhancer?,
+        val dynamics: DynamicsProcessing?,
+    )
 
-    private fun releaseEnhancer(enhancer: LoudnessEnhancer?) {
-        runCatching {
-            enhancer?.enabled = false
-            enhancer?.release()
+    private fun attachDsp(track: AudioTrack): DspChain {
+        val sessionId = track.audioSessionId
+        val enhancer = runCatching {
+            LoudnessEnhancer(sessionId).apply {
+                setTargetGain(ENHANCER_GAIN_MB)
+                enabled = true
+            }
+        }.getOrNull()
+
+        val dynamics = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching {
+                val cfg = DynamicsProcessing.Config.Builder(
+                    DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                    2, // stereo channels
+                    false, 0, // preEq
+                    false, 0, // mbc
+                    false, 0, // postEq
+                    true,     // limiter enabled
+                ).build()
+                DynamicsProcessing(0, sessionId, cfg).apply {
+                    val limiter = DynamicsProcessing.Limiter(
+                        true,  // inUse
+                        true,  // enabled
+                        0,     // linkGroup
+                        1.0f,  // attackTimeMs (fast)
+                        45.0f, // releaseTimeMs
+                        10.0f, // ratio
+                        0.0f,  // threshold dB (0 dB ceiling)
+                        3.0f,  // postGain dB
+                    )
+                    setLimiterAllChannelsTo(limiter)
+                    enabled = true
+                }
+            }.getOrNull()
+        } else {
+            null
         }
-        if (activeEnhancer === enhancer) activeEnhancer = null
+
+        activeEnhancer = enhancer
+        activeLimiter = dynamics
+        _dspBoostActive.value = enhancer != null || dynamics != null
+        return DspChain(enhancer, dynamics)
+    }
+
+    private fun releaseDsp(chain: DspChain?) {
+        val enh = chain?.enhancer ?: activeEnhancer
+        val dyn = chain?.dynamics ?: activeLimiter
+        runCatching {
+            enh?.enabled = false
+            enh?.release()
+        }
+        runCatching {
+            dyn?.enabled = false
+            dyn?.release()
+        }
+        if (activeEnhancer === enh) activeEnhancer = null
+        if (activeLimiter === dyn) activeLimiter = null
+        _dspBoostActive.value = false
     }
 
     private fun wrap(phase: Double): Double = phase - floor(phase)
@@ -116,23 +178,18 @@ object SignalAudio {
 
     private fun sawtooth(phase: Double): Double = 2.0 * phase - 1.0
 
-    /** Hard-driven square + sawtooth hybrid for Siren & Emergency Buzzer. */
     private fun harshHybrid(sqPhase: Double, sawPhase: Double): Double =
         (0.64 * square(sqPhase) + 0.58 * sawtooth(sawPhase)) * 1.85
 
     /**
-     * Fox-40 pea-whistle synthesis:
-     * Dual fundamentals (2850 Hz + 3150 Hz) + 3rd/5th odd harmonic bite + 38 Hz AM trill,
-     * hard-saturated and normalized to -0.3 dBFS.
+     * Maximum-SPL Rescue Whistle synthesis:
+     * Continuous 3-tone acoustic resonance chord (2780 + 3140 + 3620 Hz), soft-saturated
+     * via tanh(3.5 * x) for maximum RMS density, modulated by a 36 Hz Fox-40 pea-trill.
      */
-    private fun fox40Sample(phaseA: Double, phaseB: Double, trillPhase: Double): Double {
-        val a = 2.0 * PI * phaseA
-        val b = 2.0 * PI * phaseB
-        val fund = sin(a) + sin(b)
-        val odd = 0.42 * (sin(3.0 * a) + sin(3.0 * b)) + 0.22 * (sin(5.0 * a) + sin(5.0 * b))
-        val trill = 0.65 + 0.35 * sin(2.0 * PI * trillPhase)
-        val driven = tanh((fund + odd) * 1.55) * trill
-        return (driven * 1.08).coerceIn(-NORM_CEILING, NORM_CEILING)
+    internal fun rescueChordSample(p1: Double, p2: Double, p3: Double, trillPhase: Double): Double {
+        val chord = (sin(2.0 * PI * p1) + sin(2.0 * PI * p2) + sin(2.0 * PI * p3)) / 3.0
+        val trill = 0.68 + 0.32 * sin(2.0 * PI * trillPhase)
+        return (tanh(3.5 * chord) * trill * NORM_CEILING).coerceIn(-NORM_CEILING, NORM_CEILING)
     }
 
     private class DcBlocker {
@@ -164,11 +221,12 @@ object SignalAudio {
                 if (isAlarm) restoreAlarmVolume()
                 return@Thread
             }
-            val enhancer = if (isAlarm) attachEnhancer(track) else null
+            val dsp = if (isAlarm) attachDsp(track) else null
             val framesPerBuf = 512
             val buf = ShortArray(framesPerBuf * 2)
-            var phaseA = 0.0
-            var phaseB = 0.0
+            var p1 = 0.0
+            var p2 = 0.0
+            var p3 = 0.0
             var trillPhase = 0.0
             var frame = 0L
             val dc = DcBlocker()
@@ -180,22 +238,26 @@ object SignalAudio {
                         val env = if (frame < RAMP_SAMPLES) frame.toDouble() / RAMP_SAMPLES else 1.0
                         val raw = when (mode) {
                             Mode.RESCUE -> {
-                                phaseA = wrap(phaseA + 2850.0 / SAMPLE_RATE)
-                                phaseB = wrap(phaseB + 3150.0 / SAMPLE_RATE)
-                                trillPhase = wrap(trillPhase + 38.0 / SAMPLE_RATE)
-                                dc.process(fox40Sample(phaseA, phaseB, trillPhase))
+                                p1 = wrap(p1 + 2780.0 / SAMPLE_RATE)
+                                p2 = wrap(p2 + 3140.0 / SAMPLE_RATE)
+                                p3 = wrap(p3 + 3620.0 / SAMPLE_RATE)
+                                trillPhase = wrap(trillPhase + 36.0 / SAMPLE_RATE)
+                                dc.process(rescueChordSample(p1, p2, p3, trillPhase))
                             }
                             Mode.SIREN -> {
-                                val sweepPos = (frame % (SAMPLE_RATE * 8 / 10)).toDouble() / (SAMPLE_RATE * 8 / 10)
+                                // Sweeping 2400–4000 Hz soft-saturated rescue siren
+                                val sweepLen = SAMPLE_RATE * 7 / 10
+                                val sweepPos = (frame % sweepLen).toDouble() / sweepLen
                                 val tri = if (sweepPos < 0.5) sweepPos * 2.0 else (1.0 - sweepPos) * 2.0
-                                val fSq = 1800.0 + 1850.0 * tri
-                                val fSaw = fSq * 1.245
-                                phaseA = wrap(phaseA + fSq / SAMPLE_RATE)
-                                phaseB = wrap(phaseB + fSaw / SAMPLE_RATE)
-                                dc.process(harshHybrid(phaseA, phaseB))
+                                val f1 = 2400.0 + 1600.0 * tri
+                                val f2 = f1 * 1.125 // dissonant upper resonance voice
+                                p1 = wrap(p1 + f1 / SAMPLE_RATE)
+                                p2 = wrap(p2 + f2 / SAMPLE_RATE)
+                                val mix = (sin(2.0 * PI * p1) + 0.72 * sin(2.0 * PI * p2)) * 0.58
+                                dc.process(tanh(3.5 * mix) * NORM_CEILING)
                             }
                             Mode.EJECT -> {
-                                phaseA = wrap(phaseA + 165.0 / SAMPLE_RATE)
+                                p1 = wrap(p1 + 165.0 / SAMPLE_RATE)
                                 val cycleLen = SAMPLE_RATE * 8 / 10
                                 val onLen = SAMPLE_RATE * 6 / 10
                                 val pos = (frame % cycleLen).toInt()
@@ -205,15 +267,15 @@ object SignalAudio {
                                     pos < onLen -> (onLen - pos).toDouble() / RAMP_SAMPLES
                                     else -> 0.0
                                 }
-                                sin(2.0 * PI * phaseA) * gate * 0.92
+                                sin(2.0 * PI * p1) * gate * 0.92
                             }
                             Mode.PITCH -> {
-                                phaseA = wrap(phaseA + pitchHz.toDouble() / SAMPLE_RATE)
-                                sin(2.0 * PI * phaseA) * 0.65
+                                p1 = wrap(p1 + pitchHz.toDouble() / SAMPLE_RATE)
+                                sin(2.0 * PI * p1) * 0.65
                             }
                             Mode.BUZZER -> 0.0
                         }
-                        // Strictly in-phase dual-mono stereo for constructive summation across Phone (4a) speakers
+                        // Dead-in-phase dual-mono stereo for maximum constructive summation
                         val pcm = (raw * env * Short.MAX_VALUE).toInt().coerceIn(-32767, 32767).toShort()
                         buf[i * 2] = pcm
                         buf[i * 2 + 1] = pcm
@@ -221,7 +283,6 @@ object SignalAudio {
                     }
                     track.write(buf, 0, buf.size)
                 }
-                // Click-free fade-out tail
                 for (i in 0 until RAMP_SAMPLES) {
                     val fade = 1.0 - i.toDouble() / RAMP_SAMPLES
                     val pcm = (buf[(i % framesPerBuf) * 2] * fade).toInt().coerceIn(-32767, 32767).toShort()
@@ -230,16 +291,14 @@ object SignalAudio {
                 }
                 track.write(buf, 0, RAMP_SAMPLES * 2)
             } finally {
-                releaseEnhancer(enhancer)
+                releaseDsp(dsp)
                 runCatching { track.stop(); track.release() }
             }
         }, "dot-signal-audio").apply { isDaemon = true; start() }
     }
 
     /**
-     * 200 ms Emergency Buzzer:
-     * In-phase dual-mono stereo alternating dissonant pairs (2950 + 3670 Hz <-> 3300 + 4100 Hz)
-     * with LoudnessEnhancer (+10 dB), synced to 200 ms Flash + Glyph Bar weave.
+     * 200 ms Emergency Buzzer synced to 200 ms Flash + Glyph Bar weave.
      */
     fun startBuzzer() {
         stop()
@@ -264,7 +323,7 @@ object SignalAudio {
                 restoreAlarmVolume()
                 return@Thread
             }
-            val enhancer = attachEnhancer(track)
+            val dsp = attachDsp(track)
             val framesPerBuf = 512
             val buf = ShortArray(framesPerBuf * 2)
             var phaseA = 0.0
@@ -291,7 +350,7 @@ object SignalAudio {
                     track.write(buf, 0, buf.size)
                 }
             } finally {
-                releaseEnhancer(enhancer)
+                releaseDsp(dsp)
                 runCatching { track.stop(); track.release() }
             }
         }, "dot-emergency-buzzer").apply { isDaemon = true; start() }
@@ -303,7 +362,7 @@ object SignalAudio {
         strobeJob = null
         audioThread?.let { runCatching { it.join(140) } }
         audioThread = null
-        releaseEnhancer(activeEnhancer)
+        releaseDsp(null)
         if (_activeMode.value == Mode.BUZZER) {
             runCatching { Torch.pulseOutput(false) }
         }

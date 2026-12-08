@@ -83,6 +83,7 @@ private val AllTools: List<ToolId> = ToolId.entries
 
 @Composable
 fun HomeScreen(
+    gridState: androidx.compose.foundation.lazy.grid.LazyGridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState(),
     onTool: (ToolId) -> Unit,
     onSettings: () -> Unit,
 ) {
@@ -95,6 +96,7 @@ fun HomeScreen(
 
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
+        state = gridState,
         modifier = Modifier.fillMaxSize().background(p.bg),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = navBottom + 24.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -308,6 +310,9 @@ private fun ToolTile(id: ToolId, tonal: Boolean, onClick: () -> Unit) {
         ToolId.LOUPE -> TileShell(id, false, tonal, shape, interaction, press, onClick) { Label("3.5× · 10×", color = p.fg) }
         ToolId.SPECTRUM -> TileShell(id, false, tonal, shape, interaction, press, onClick) { Label("32-BAND FFT", color = p.fg) }
         ToolId.CHROMA -> TileShell(id, false, tonal, shape, interaction, press, onClick) { Label("#HEX · CCT", color = p.fg) }
+        ToolId.TONE -> TileShell(id, false, tonal, shape, interaction, press, onClick) { Label("20–20K HZ", color = p.fg) }
+        ToolId.PROTRACTOR -> TileShell(id, false, tonal, shape, interaction, press, onClick) { Label("0°–180° · %", color = p.fg) }
+        ToolId.PING -> TileShell(id, false, tonal, shape, interaction, press, onClick) { Label("DBM · MS", color = p.fg) }
     }
 }
 
