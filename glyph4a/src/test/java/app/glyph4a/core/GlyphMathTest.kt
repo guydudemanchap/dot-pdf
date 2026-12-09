@@ -123,4 +123,15 @@ class GlyphMathTest {
         assertEquals("E", rE2!!.note)
         assertEquals(2, rE2.octave)
     }
+
+    @Test
+    fun hardwareLuminance_strictlyMonotonicWithin12BitRange() {
+        val values = (0..5).map { app.glyph4a.hardware.GlyphEngine.hardwareLuminance(it) }
+        assertEquals(0, values.first())
+        assertEquals(4000, values.last())
+        for (i in 1 until values.size) {
+            assertTrue("Expected L$i > L${i - 1}", values[i] > values[i - 1])
+            assertTrue("Expected L$i <= 4095", values[i] <= 4095)
+        }
+    }
 }

@@ -52,15 +52,24 @@ enum class GlyphOwner(val priority: Int, val label: String) {
  * Single-owner deterministic hardware driver for Nothing Phone (4a) (`DEVICE_25111`, indices `0..5`).
  *
  * - Uses official `com.nothing.ketchum` SDK (`Common.is25111()`, `Glyph.DEVICE_25111`,
- *   1-arg `GlyphFrame.Builder().buildChannel(index)`).
- * - Emulates smooth 6-level brightness (`0..5` per zone) via calibrated 5-slot duty cycling
- *   while mirroring the exact `L[0..5]` vector to the live on-screen hardware twin.
+ *   2-arg `GlyphFrame.Builder().buildChannel(index, light)`).
+ * - Drives native 12-bit hardware LED controller PWM (`0..4000` per zone) in a single Binder IPC
+ *   call only when the quantized 6-zone frame changes — zero software PWM flicker and zero idle
+ *   Binder polling.
  * - Falls back cleanly to `SIMULATOR` mode on non-4a devices with zero crashes.
  * - Guarantees zero ghost loops and 100% silence when idle.
  */
 object GlyphEngine {
     private const val TAG = "Glyph4aEngine"
-    private const val DUTY_SLOT_MS = 10L // 5-slot cycle = 50 ms (~100 Hz effective toggle)
+
+    /**
+     * Perceptually gamma-calibrated 12-bit hardware luminance LUT for Phone (4a)'s 3,500-nit LEDs
+     * (`0 = off` .. `4000 = GlyphFrame.DEFAULT_LIGHT`). Driven natively by the LED controller IC
+     * with zero software PWM strobing.
+     */
+    private val LEVEL_TO_HW_LIGHT = intArrayOf(0, 280, 760, 1500, 2600, 4000)
+
+    fun hardwareLuminance(level: Int): Int = LEVEL_TO_HW_LIGHT[level.coerceIn(0, GlyphMath.MAX_LEVEL)]
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -78,12 +87,11 @@ object GlyphEngine {
 
     private val ownerLock = Any()
     private var activeJob: Job? = null
-    private var dutyJob: Job? = null
 
     @Volatile private var initialized = false
     @Volatile private var manager: GlyphManager? = null
     @Volatile private var sessionOpen = false
-    @Volatile private var lastHardwareMask = 0
+    @Volatile private var lastHardwareState = -1
 
     @Synchronized
     fun init(context: Context) {
@@ -102,6 +110,7 @@ object GlyphEngine {
                     val ok = runCatching { gm.register(Glyph.DEVICE_25111) }.getOrDefault(false)
                     if (!ok) {
                         sessionOpen = false
+                        lastHardwareState = -1
                         _hardwareLink.value = HardwareLink.AUTH_REQUIRED
                         Log.w(TAG, "Glyph.DEVICE_25111 register returned false")
                         return
@@ -109,10 +118,12 @@ object GlyphEngine {
                     runCatching {
                         gm.openSession()
                         sessionOpen = true
+                        lastHardwareState = 0
                         _hardwareLink.value = HardwareLink.PHONE_4A_LIVE
                         gm.turnOff()
                     }.onFailure { err ->
                         sessionOpen = false
+                        lastHardwareState = -1
                         _hardwareLink.value = HardwareLink.SIMULATOR
                         Log.w(TAG, "openSession failed; using simulator", err)
                     }
@@ -120,6 +131,7 @@ object GlyphEngine {
 
                 override fun onServiceDisconnected(componentName: ComponentName?) {
                     sessionOpen = false
+                    lastHardwareState = -1
                     _hardwareLink.value = HardwareLink.SIMULATOR
                     runCatching { gm.closeSession() }
                 }
@@ -128,6 +140,7 @@ object GlyphEngine {
             Log.w(TAG, "Glyph SDK unavailable; running in simulator mode", t)
             _hardwareLink.value = HardwareLink.SIMULATOR
             sessionOpen = false
+            lastHardwareState = -1
             manager = null
         }
     }
@@ -241,8 +254,6 @@ object GlyphEngine {
     @Synchronized
     fun shutdown() {
         stopAll()
-        dutyJob?.cancel()
-        dutyJob = null
         val gm = manager
         if (gm != null) {
             runCatching {
@@ -252,6 +263,7 @@ object GlyphEngine {
             }
         }
         sessionOpen = false
+        lastHardwareState = -1
         initialized = false
         manager = null
     }
@@ -259,63 +271,29 @@ object GlyphEngine {
     private fun applyLevelsInternal(raw: IntArray) {
         val clamped = GlyphMath.clampLevels(raw)
         _levels.value = clamped
-
-        val anyLit = clamped.any { it > 0 }
-        if (!anyLit) {
-            dutyJob?.cancel()
-            dutyJob = null
-            writeHardwareMask(0)
-            return
-        }
-
-        // Fast path when all zones are binary (0 or 5): single hardware write, zero duty loop
-        val needsPwm = clamped.any { it in 1..4 }
-        if (!needsPwm) {
-            dutyJob?.cancel()
-            dutyJob = null
-            var mask = 0
-            for (i in 0 until GlyphMath.ZONES) {
-                if (clamped[i] >= 5) mask = mask or (1 shl i)
-            }
-            writeHardwareMask(mask)
-            return
-        }
-
-        // Emulate smooth 6-level brightness (0..5) via 5-slot calibrated duty-cycling over 1-arg buildChannel(i)
-        if (dutyJob?.isActive != true) {
-            dutyJob = scope.launch {
-                var slot = 0
-                while (isActive) {
-                    val cur = _levels.value
-                    if (cur.none { it > 0 }) {
-                        writeHardwareMask(0)
-                        break
-                    }
-                    var mask = 0
-                    for (i in 0 until GlyphMath.ZONES) {
-                        if (cur[i] > slot) mask = mask or (1 shl i)
-                    }
-                    writeHardwareMask(mask)
-                    slot = (slot + 1) % GlyphMath.MAX_LEVEL
-                    delay(DUTY_SLOT_MS)
-                }
-            }
-        }
+        writeHardwareLevels(clamped)
     }
 
-    private fun writeHardwareMask(mask: Int) {
-        if (mask == lastHardwareMask) return
-        lastHardwareMask = mask
+    /**
+     * Drives Phone (4a)'s LED controller natively in a single Binder IPC call via 2-arg
+     * `buildChannel(index, light)` (0..4000 hardware PWM) ONLY when the quantized frame changes.
+     */
+    private fun writeHardwareLevels(clamped: IntArray) {
+        val state = GlyphMath.stateCode(clamped)
+        if (state == lastHardwareState) return
+        lastHardwareState = state
+
         val gm = manager ?: return
         if (!sessionOpen) return
         runCatching {
-            if (mask == 0) {
+            if (state == 0) {
                 gm.turnOff()
             } else {
                 val builder = gm.glyphFrameBuilder
                 for (i in 0 until GlyphMath.ZONES) {
-                    if ((mask and (1 shl i)) != 0) {
-                        builder.buildChannel(i)
+                    val hwLight = hardwareLuminance(clamped[i])
+                    if (hwLight > 0) {
+                        builder.buildChannel(i, hwLight)
                     }
                 }
                 gm.toggle(builder.build())

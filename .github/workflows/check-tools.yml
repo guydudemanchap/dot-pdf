@@ -39,29 +39,32 @@ jobs:
           fi
 
 
-      - name: Unit tests, then compile both apps
-        run: ./gradlew --no-daemon --stacktrace :tools:testDebugUnitTest :tools:assembleDebug :app:assembleDebug
+      - name: Unit tests, then compile all apps
+        run: ./gradlew --no-daemon --stacktrace :tools:testDebugUnitTest :glyph4a:testDebugUnitTest :tools:assembleDebug :app:assembleDebug :glyph4a:assembleDebug
 
       # Test builds to try on a phone before merging, numbered one above the latest release so
       # they install over the released apps and the next release installs over them.
       - name: Build test APKs
         run: |
           latest=$(gh api "repos/${{ github.repository }}/actions/workflows/build.yml/runs?per_page=1" --jq '.workflow_runs[0].run_number')
-          GITHUB_RUN_NUMBER=$((latest + 1)) ./gradlew --no-daemon --stacktrace :tools:assembleRelease :app:assembleRelease
+          GITHUB_RUN_NUMBER=$((latest + 1)) ./gradlew --no-daemon --stacktrace :tools:assembleRelease :app:assembleRelease :glyph4a:assembleRelease
           cp tools/build/outputs/apk/release/tools-release.apk "DotTools-test-$((latest + 1)).apk"
           cp app/build/outputs/apk/release/app-release.apk "DotPDF-test-$((latest + 1)).apk"
+          cp glyph4a/build/outputs/apk/release/glyph4a-release.apk "Glyph4a-test-$((latest + 1)).apk"
         env:
           GH_TOKEN: ${{ github.token }}
 
       - uses: actions/upload-artifact@v4
         with:
           name: test-apks
-          path: Dot*-test-*.apk
+          path: |
+            Dot*-test-*.apk
+            Glyph4a-test-*.apk
 
       # The newest test APKs also sit on the test-build branch, easy to open from a phone.
       - name: Put the test APKs on the test-build branch
         run: |
-          mkdir handover && cp Dot*-test-*.apk handover/ && cd handover
+          mkdir handover && cp Dot*-test-*.apk Glyph4a-test-*.apk handover/ && cd handover
           git init -q
           git config user.name "dot-qa"
           git config user.email "dot-qa@users.noreply.github.com"
