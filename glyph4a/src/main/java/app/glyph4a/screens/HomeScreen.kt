@@ -29,9 +29,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.glyph4a.data.GlyphConfig
 import app.glyph4a.hardware.GlyphOwner
+import app.glyph4a.hardware.HardwareLink
 import app.glyph4a.ui.GeistSans
 import app.glyph4a.ui.GlyphIcons
 import app.glyph4a.ui.GlyphTokens
+import app.glyph4a.ui.HomePhonePreviewCard
 import app.glyph4a.ui.MonoTelemetryStyle
 import app.glyph4a.ui.SectionLabel
 import java.util.Locale
@@ -63,7 +65,12 @@ private data class HomeWidgetSpec(
 @Composable
 fun HomeScreen(
     config: GlyphConfig,
+    levels: IntArray,
+    hwLevels: IntArray,
+    hardwareLink: HardwareLink,
+    statusText: String,
     activeOwner: GlyphOwner,
+    onToggleLamp: () -> Unit,
     onOpen: (GlyphRoute) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -71,7 +78,7 @@ fun HomeScreen(
         HomeWidgetSpec(
             route = GlyphRoute.CHARGE_CEILING,
             title = "Charge & Ceiling",
-            meta = if (config.chargeEnabled) "On · ${config.chargeCeilingPct}% cap" else "${config.chargeCeilingPct}% cap",
+            meta = if (config.chargeEnabled) "On · ${config.chargeCeilingPct}% cap" else "${config.chargeFillPattern.label}",
             icon = GlyphIcons.Charge,
             active = config.chargeEnabled || activeOwner == GlyphOwner.CHARGE || activeOwner == GlyphOwner.CEILING_FINALE,
         ),
@@ -150,7 +157,7 @@ fun HomeScreen(
         HomeWidgetSpec(
             route = GlyphRoute.COMPOSER,
             title = "6×16 Composer",
-            meta = "Matrix · JSON/Kt",
+            meta = "6 slots · JSON/Kt",
             icon = GlyphIcons.Composer,
             active = activeOwner == GlyphOwner.COMPOSER,
         ),
@@ -160,11 +167,10 @@ fun HomeScreen(
         modifier = modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Spacer(Modifier.height(2.dp))
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -178,14 +184,14 @@ fun HomeScreen(
                     letterSpacing = (-0.6).sp,
                 )
                 Text(
-                    text = "DEVICE_25111 · 6-Zone Precision Matrix",
-                    color = GlyphTokens.Muted,
+                    text = "DEVICE_25111 · 6-ZONE MATRIX",
+                    color = GlyphTokens.Subtle,
                     style = MonoTelemetryStyle.copy(fontSize = 11.sp),
                 )
             }
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .background(GlyphTokens.Card)
                     .border(1.dp, GlyphTokens.Hairline, CircleShape)
@@ -196,12 +202,21 @@ fun HomeScreen(
                     imageVector = GlyphIcons.Settings,
                     contentDescription = "Settings",
                     tint = GlyphTokens.Ink,
-                    modifier = Modifier.size(19.dp),
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }
 
-        Spacer(Modifier.height(4.dp))
+        // Full Phone (4a) rear preview lives on Home ONLY
+        HomePhonePreviewCard(
+            levels = levels,
+            hwLevels = hwLevels,
+            hardwareLink = hardwareLink,
+            statusText = statusText,
+            isLive = activeOwner != GlyphOwner.IDLE,
+            onToggleLamp = onToggleLamp,
+        )
+
         SectionLabel("Power")
         WidgetGrid(powerWidgets, onOpen)
 
@@ -223,12 +238,12 @@ private fun WidgetGrid(
     items: List<HomeWidgetSpec>,
     onOpen: (GlyphRoute) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         val rows = items.chunked(2)
         for (row in rows) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 for (item in row) {
                     SwissWidgetTile(
@@ -253,7 +268,7 @@ private fun SwissWidgetTile(
 ) {
     Column(
         modifier = modifier
-            .height(118.dp)
+            .height(120.dp)
             .clip(RoundedCornerShape(GlyphTokens.CardRadius))
             .background(GlyphTokens.Card)
             .border(1.dp, GlyphTokens.Hairline, RoundedCornerShape(GlyphTokens.CardRadius))
@@ -268,7 +283,7 @@ private fun SwissWidgetTile(
         ) {
             Box(
                 modifier = Modifier
-                    .size(34.dp)
+                    .size(36.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(GlyphTokens.Pill)
                     .border(1.dp, GlyphTokens.PillBorder, RoundedCornerShape(10.dp)),

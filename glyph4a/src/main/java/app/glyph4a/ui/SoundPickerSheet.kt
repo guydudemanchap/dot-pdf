@@ -44,11 +44,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.glyph4a.core.GlyphMath
-import app.glyph4a.data.BuiltInChime
 import app.glyph4a.data.EventSlot
 import app.glyph4a.data.GlyphPrefs
-import app.glyph4a.data.SoundGroup
 import app.glyph4a.data.SoundMaxDuration
 import app.glyph4a.data.SoundSlotConfig
 import app.glyph4a.data.SoundSourceType
@@ -59,8 +56,8 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Compact Apple HIG sound selector row that opens the universal [SoundPickerModalSheet]
- * for any sound-capable [EventSlot].
+ * Primary Apple HIG Sound row (`Sound: Warm Resolve >`) that opens the curated
+ * context-specific [SoundPickerModalSheet] for any [EventSlot].
  */
 @Composable
 fun SoundPickerRow(
@@ -73,13 +70,14 @@ fun SoundPickerRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(GlyphTokens.InnerRadius))
-            .background(GlyphTokens.Pill)
-            .border(1.dp, GlyphTokens.PillBorder, RoundedCornerShape(GlyphTokens.InnerRadius))
+            .heightIn(min = 54.dp)
+            .clip(RoundedCornerShape(GlyphTokens.CardRadius))
+            .background(GlyphTokens.Card)
+            .border(1.dp, GlyphTokens.Hairline, RoundedCornerShape(GlyphTokens.CardRadius))
             .clickable { openSheet = true }
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 18.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Icon(
             imageVector = GlyphIcons.AudioFile,
@@ -87,40 +85,26 @@ fun SoundPickerRow(
             tint = if (sound.isSilent) GlyphTokens.Muted else GlyphTokens.Ink,
             modifier = Modifier.size(18.dp),
         )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "Sound",
-                color = GlyphTokens.Muted,
-                style = MonoTelemetryStyle.copy(fontSize = 10.sp),
-            )
-            Text(
-                text = sound.displayTitle + if (sound.syncGlyphToAudio && sound.sourceType != SoundSourceType.BUILT_IN) " · Sync" else "",
-                color = GlyphTokens.Ink,
-                fontFamily = GeistSans,
-                fontWeight = FontWeight.Medium,
-                fontSize = 14.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(GlyphTokens.PillRadius))
-                .background(GlyphTokens.Card)
-                .border(1.dp, GlyphTokens.Hairline, RoundedCornerShape(GlyphTokens.PillRadius))
-                .clickable { previewSlotSound(sound) }
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-        ) {
-            Text(
-                text = "Test",
-                color = GlyphTokens.Ink,
-                style = MonoTelemetryStyle.copy(fontSize = 11.sp),
-            )
-        }
+        Text(
+            text = "Sound",
+            color = GlyphTokens.Ink,
+            fontFamily = GeistSans,
+            fontWeight = FontWeight.Medium,
+            fontSize = 15.sp,
+        )
+        Text(
+            text = sound.displayTitle + if (sound.syncGlyphToAudio && sound.sourceType != SoundSourceType.BUILT_IN) " · Sync" else "",
+            color = GlyphTokens.Muted,
+            fontFamily = GeistSans,
+            fontSize = 14.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
         Icon(
             imageVector = GlyphIcons.ChevronRight,
             contentDescription = "Choose sound",
-            tint = GlyphTokens.Muted,
+            tint = GlyphTokens.Subtle,
             modifier = Modifier.size(16.dp),
         )
     }
@@ -157,7 +141,6 @@ fun SoundPickerModalSheet(
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var activeGroup by remember { mutableStateOf(sound.chime.group) }
 
     val openDocLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -221,8 +204,8 @@ fun SoundPickerModalSheet(
                 .fillMaxWidth()
                 .heightIn(max = 620.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -231,12 +214,12 @@ fun SoundPickerModalSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = slot.label,
-                        color = GlyphTokens.Muted,
+                        text = slot.label.uppercase(),
+                        color = GlyphTokens.Subtle,
                         style = MonoTelemetryStyle.copy(fontSize = 11.sp),
                     )
                     Text(
-                        text = "Sound Studio",
+                        text = "Sound",
                         color = GlyphTokens.Ink,
                         fontFamily = GeistSans,
                         fontWeight = FontWeight.Medium,
@@ -250,33 +233,93 @@ fun SoundPickerModalSheet(
                 )
             }
 
-            // Custom File Import + System Notification Chime Picker
+            // Curated Context-Specific Sounds (ONLY 3–5 emotionally accurate choices for this mode)
+            SectionLabel("Curated for ${slot.label}")
             SwissCard {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (chime in slot.curatedChimes) {
+                        val isSel = sound.sourceType == SoundSourceType.BUILT_IN && sound.chime == chime
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 50.dp)
+                                .clip(RoundedCornerShape(GlyphTokens.InnerRadius))
+                                .background(if (isSel) GlyphTokens.Pill else Color.Transparent)
+                                .border(
+                                    1.dp,
+                                    if (isSel) GlyphTokens.PillBorder else GlyphTokens.Hairline,
+                                    RoundedCornerShape(GlyphTokens.InnerRadius),
+                                )
+                                .clickable {
+                                    GlyphPrefs.updateSound(slot) {
+                                        it.copy(
+                                            sourceType = SoundSourceType.BUILT_IN,
+                                            chime = chime,
+                                        )
+                                    }
+                                    GlyphAudio.playBuiltInChime(chime, sound.gainPct)
+                                }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clip(CircleShape)
+                                    .border(1.5.dp, if (isSel) GlyphTokens.Red else GlyphTokens.Subtle, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (isSel) {
+                                    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(GlyphTokens.Red))
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = chime.label,
+                                    color = if (isSel) GlyphTokens.Ink else GlyphTokens.Muted,
+                                    fontFamily = GeistSans,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 15.sp,
+                                )
+                                Text(
+                                    text = chime.caption,
+                                    color = GlyphTokens.Subtle,
+                                    fontFamily = GeistSans,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Clean CUSTOM section (Import Audio File + System Chime + trim/fade + Sync Glyph)
+            SectionLabel("Custom")
+            SwissCard {
+                if (sound.sourceType != SoundSourceType.BUILT_IN) {
+                    Text(
+                        text = sound.displayTitle,
+                        color = GlyphTokens.Ink,
+                        fontFamily = GeistSans,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 15.sp,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                }
                 Text(
-                    text = "Custom Audio & System Chimes",
-                    color = GlyphTokens.Ink,
-                    fontFamily = GeistSans,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 14.sp,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = if (sound.sourceType != SoundSourceType.BUILT_IN) {
-                        "Active: ${sound.displayTitle}"
-                    } else {
-                        "Import .mp3, .wav, .ogg, .m4a, .flac or choose any stock Nothing OS chime."
-                    },
+                    text = "Import .mp3, .wav, .ogg, .m4a or pick any Nothing OS system chime.",
                     color = GlyphTokens.Muted,
                     fontFamily = GeistSans,
-                    fontSize = 12.sp,
+                    fontSize = 12.5.sp,
                 )
                 Spacer(Modifier.height(12.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     SwissButton(
-                        text = "Import File",
+                        text = "Import Audio",
                         icon = GlyphIcons.AudioFile,
                         onClick = {
                             openDocLauncher.launch(arrayOf("audio/*", "audio/mpeg", "audio/wav", "audio/ogg", "audio/mp4", "audio/flac"))
@@ -302,7 +345,7 @@ fun SoundPickerModalSheet(
 
                 Spacer(Modifier.height(14.dp))
                 SwissSliderRow(
-                    label = "Volume Gain",
+                    label = "Volume",
                     valueText = "${sound.gainPct}%",
                     value = sound.gainPct.toFloat(),
                     valueRange = 20f..150f,
@@ -320,16 +363,16 @@ fun SoundPickerModalSheet(
                             GlyphPrefs.updateSound(slot) { it.copy(trimStartMs = (s * 1000f).roundToInt().toLong()) }
                         },
                     )
+                    Spacer(Modifier.height(10.dp))
+                    Text(text = "Max Duration (150 ms fade-out)", color = GlyphTokens.Muted, fontFamily = GeistSans, fontSize = 12.5.sp)
                     Spacer(Modifier.height(8.dp))
-                    Text(text = "Max Duration (150 ms smooth fade-out)", color = GlyphTokens.Muted, fontFamily = GeistSans, fontSize = 12.sp)
-                    Spacer(Modifier.height(6.dp))
                     ChoiceChipsRow(
                         items = SoundMaxDuration.entries,
                         selected = sound.maxDuration,
                         labelOf = { it.label },
                         onSelect = { dur -> GlyphPrefs.updateSound(slot) { it.copy(maxDuration = dur) } },
                     )
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(12.dp))
                     SwissSwitchRow(
                         title = "Sync Glyph to Imported Sound",
                         subtitle = "Drives A1–A6 natively (0..4000) in rhythm with your audio file.",
@@ -338,10 +381,10 @@ fun SoundPickerModalSheet(
                     )
                 }
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(14.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     SwissButton(
                         text = "Test Play",
@@ -352,7 +395,7 @@ fun SoundPickerModalSheet(
                     )
                     if (sound.sourceType != SoundSourceType.BUILT_IN) {
                         SwissButton(
-                            text = "Clear File",
+                            text = "Clear",
                             activeRed = true,
                             onClick = {
                                 GlyphAudio.stopAllPlayback()
@@ -366,71 +409,12 @@ fun SoundPickerModalSheet(
                                     )
                                 }
                             },
-                            modifier = Modifier.weight(0.85f),
+                            modifier = Modifier.weight(0.75f),
                         )
                     }
                 }
             }
 
-            // 16 Sculpted 48 kHz Stereo Built-In Chimes (4 Groups)
-            SectionLabel("16 Sculpted Stereo Chimes (48 kHz)")
-            ChoiceChipsRow(
-                items = SoundGroup.entries,
-                selected = activeGroup,
-                labelOf = { it.label },
-                onSelect = { activeGroup = it },
-            )
-            SwissCard {
-                val groupChimes = BuiltInChime.entries.filter { it.group == activeGroup }
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (chime in groupChimes) {
-                        val isSel = sound.sourceType == SoundSourceType.BUILT_IN && sound.chime == chime
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(GlyphTokens.InnerRadius))
-                                .background(if (isSel) GlyphTokens.Pill else Color.Transparent)
-                                .border(
-                                    1.dp,
-                                    if (isSel) GlyphTokens.PillBorder else GlyphTokens.Hairline,
-                                    RoundedCornerShape(GlyphTokens.InnerRadius),
-                                )
-                                .clickable {
-                                    GlyphPrefs.updateSound(slot) {
-                                        it.copy(
-                                            sourceType = SoundSourceType.BUILT_IN,
-                                            chime = chime,
-                                        )
-                                    }
-                                    GlyphAudio.playBuiltInChime(chime, sound.gainPct)
-                                }
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .clip(CircleShape)
-                                    .border(1.5.dp, if (isSel) GlyphTokens.Red else GlyphTokens.Subtle, CircleShape),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (isSel) {
-                                    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(GlyphTokens.Red))
-                                }
-                            }
-                            Text(
-                                text = chime.label,
-                                color = if (isSel) GlyphTokens.Ink else GlyphTokens.Muted,
-                                fontFamily = GeistSans,
-                                fontWeight = if (isSel) FontWeight.Medium else FontWeight.Normal,
-                                fontSize = 14.sp,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
-                }
-            }
             Spacer(Modifier.height(24.dp))
         }
     }

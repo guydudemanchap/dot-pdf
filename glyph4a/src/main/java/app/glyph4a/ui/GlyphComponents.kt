@@ -3,7 +3,6 @@ package app.glyph4a.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,10 +12,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -41,9 +42,9 @@ import app.glyph4a.hardware.GlyphOwner
 import app.glyph4a.hardware.HardwareLink
 
 /**
- * Persistent sticky top hardware bar visible on Home and every drill-down sheet.
- * Displays live 6-zone A1–A6 hardware twin, exact L[0..5] vector, 4a LIVE / SIM badge,
- * active owner status, global SFX On/Muted toggle, and Nothing Red immediate Off control.
+ * Sleek compact 56dp sticky top hardware strip shown across Home and every drill-down sheet.
+ * Leaves >80% of the screen free for breathable controls while showing live 6-segment 12-bit preview,
+ * active status, SFX toggle, and working On / Off power control.
  */
 @Composable
 fun PersistentHardwareBar(
@@ -54,29 +55,30 @@ fun PersistentHardwareBar(
     hardwareLink: HardwareLink,
     sfxMuted: Boolean,
     onToggleMute: () -> Unit,
-    onOff: () -> Unit,
+    onTogglePower: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val isLive = owner != GlyphOwner.IDLE
-    Column(
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .background(GlyphTokens.Bg)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
+                .height(56.dp)
+                .clip(RoundedCornerShape(18.dp))
                 .background(GlyphTokens.Card)
-                .border(1.dp, GlyphTokens.Hairline, RoundedCornerShape(20.dp))
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .border(1.dp, GlyphTokens.Hairline, RoundedCornerShape(18.dp))
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // Compact vertical 6-bar mini hardware twin (A1 top .. A6 bottom, smooth 12-bit phosphor melt)
+            // Compact live 6-segment Glyph Bar preview (A1 top .. A6 bottom)
             Column(
-                verticalArrangement = Arrangement.spacedBy(2.5.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 for (i in 0 until GlyphMath.ZONES) {
@@ -84,14 +86,14 @@ fun PersistentHardwareBar(
                     Box(
                         modifier = Modifier
                             .width(12.dp)
-                            .height(4.dp)
+                            .height(3.5.dp)
                             .clip(RoundedCornerShape(1.5.dp))
                             .background(GlyphTokens.ledColorHw(hw)),
                     )
                 }
             }
 
-            // Telemetry + Owner Status
+            // Active status + hardware link badge
             Column(modifier = Modifier.weight(1f)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -113,48 +115,35 @@ fun PersistentHardwareBar(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(GlyphTokens.Pill)
-                            .border(1.dp, GlyphTokens.PillBorder, RoundedCornerShape(6.dp))
-                            .padding(horizontal = 5.dp, vertical = 1.dp),
-                    ) {
-                        Text(
-                            text = hardwareLink.badge,
-                            color = if (hardwareLink == HardwareLink.PHONE_4A_LIVE) GlyphTokens.Ink else GlyphTokens.Muted,
-                            style = MonoTelemetryStyle.copy(fontSize = 10.sp),
-                        )
-                    }
                 }
-                Spacer(Modifier.height(2.dp))
                 Text(
-                    text = GlyphMath.formatVector(levels),
-                    color = GlyphTokens.Muted,
-                    style = MonoTelemetryStyle.copy(fontSize = 11.sp),
+                    text = "${hardwareLink.badge} · ${GlyphMath.formatVector(levels)}",
+                    color = GlyphTokens.Subtle,
+                    style = MonoTelemetryStyle.copy(fontSize = 10.sp),
                     maxLines = 1,
                 )
             }
 
-            // Global SFX On / Muted pill
+            // SFX On / Muted pill
             Row(
                 modifier = Modifier
+                    .height(36.dp)
                     .clip(RoundedCornerShape(GlyphTokens.PillRadius))
                     .background(GlyphTokens.Pill)
                     .border(1.dp, GlyphTokens.PillBorder, RoundedCornerShape(GlyphTokens.PillRadius))
                     .clickable(onClick = onToggleMute)
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                    .padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Icon(
                     imageVector = if (sfxMuted) GlyphIcons.SoundMuted else GlyphIcons.SoundOn,
-                    contentDescription = if (sfxMuted) "SFX Muted" else "SFX On",
+                    contentDescription = if (sfxMuted) "Muted" else "SFX On",
                     tint = if (sfxMuted) GlyphTokens.Muted else GlyphTokens.Ink,
                     modifier = Modifier.size(14.dp),
                 )
                 Text(
-                    text = if (sfxMuted) "Muted" else "SFX",
+                    text = if (sfxMuted) "Mute" else "SFX",
                     color = if (sfxMuted) GlyphTokens.Muted else GlyphTokens.Ink,
                     fontFamily = GeistSans,
                     fontWeight = FontWeight.Medium,
@@ -162,29 +151,30 @@ fun PersistentHardwareBar(
                 )
             }
 
-            // Immediate Nothing Red Off control
+            // Working On / Off control: Red "Off" when active; subtle "On" when idle to lamp-check A1-A6
             Row(
                 modifier = Modifier
+                    .height(36.dp)
                     .clip(RoundedCornerShape(GlyphTokens.PillRadius))
-                    .background(if (isLive) GlyphTokens.Red else GlyphTokens.RedDim)
+                    .background(if (isLive) GlyphTokens.Red else GlyphTokens.Pill)
                     .border(
                         1.dp,
-                        if (isLive) GlyphTokens.Red else GlyphTokens.Red.copy(alpha = 0.45f),
+                        if (isLive) GlyphTokens.Red else GlyphTokens.PillBorder,
                         RoundedCornerShape(GlyphTokens.PillRadius),
                     )
-                    .clickable(onClick = onOff)
-                    .padding(horizontal = 11.dp, vertical = 7.dp),
+                    .clickable(onClick = onTogglePower)
+                    .padding(horizontal = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Icon(
                     imageVector = GlyphIcons.PowerOff,
-                    contentDescription = "Off",
+                    contentDescription = if (isLive) "Off" else "On",
                     tint = if (isLive) Color.White else GlyphTokens.Ink,
                     modifier = Modifier.size(13.dp),
                 )
                 Text(
-                    text = "Off",
+                    text = if (isLive) "Off" else "On",
                     color = if (isLive) Color.White else GlyphTokens.Ink,
                     fontFamily = GeistSans,
                     fontWeight = FontWeight.Medium,
@@ -196,14 +186,17 @@ fun PersistentHardwareBar(
 }
 
 /**
- * Sheet-level vertical 6-bar hardware twin matching Phone (4a)'s vertical backplate Glyph Bar (A1..A6).
+ * Full Phone (4a) rear Glyph Bar hardware preview — displayed ONLY on Home (never inside drill-down sheets).
  */
 @Composable
-fun HardwareTwinHero(
+fun HomePhonePreviewCard(
     levels: IntArray,
-    subtitle: String,
+    hwLevels: IntArray,
+    hardwareLink: HardwareLink,
+    statusText: String,
+    isLive: Boolean,
+    onToggleLamp: () -> Unit,
     modifier: Modifier = Modifier,
-    hwLevels: IntArray = GlyphMath.levelsToHw(levels),
 ) {
     SwissCard(modifier = modifier) {
         Row(
@@ -213,58 +206,77 @@ fun HardwareTwinHero(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Phone (4a) Bar · A1–A6",
-                    color = GlyphTokens.Muted,
+                    text = "NOTHING PHONE (4a) · ${hardwareLink.badge}",
+                    color = GlyphTokens.Subtle,
                     style = MonoTelemetryStyle.copy(fontSize = 11.sp),
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = subtitle,
-                    color = GlyphTokens.Ink,
-                    fontFamily = GeistSans,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 15.sp,
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "${GlyphMath.formatVector(levels)}  ·  #${GlyphMath.stateCode(levels).toString().padStart(5, '0')}",
+                    text = statusText,
+                    color = GlyphTokens.Ink,
+                    fontFamily = GeistSans,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 16.sp,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "${GlyphMath.formatVector(levels)} · #${GlyphMath.stateCode(levels).toString().padStart(5, '0')}",
                     color = GlyphTokens.Muted,
                     style = MonoTelemetryStyle.copy(fontSize = 11.sp),
                 )
+                Spacer(Modifier.height(12.dp))
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 38.dp)
+                        .clip(RoundedCornerShape(GlyphTokens.PillRadius))
+                        .background(if (isLive) GlyphTokens.Red else GlyphTokens.Pill)
+                        .border(1.dp, if (isLive) GlyphTokens.Red else GlyphTokens.PillBorder, RoundedCornerShape(GlyphTokens.PillRadius))
+                        .clickable(onClick = onToggleLamp)
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (isLive) "Turn Bar Off" else "Light Bar On",
+                        color = if (isLive) Color.White else GlyphTokens.Ink,
+                        fontFamily = GeistSans,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 12.5.sp,
+                    )
+                }
             }
-            Spacer(Modifier.width(12.dp))
-            // Vertical 6-zone LED twin (A1 top .. A6 bottom, 12-bit smooth phosphor melt)
-            Column(
+
+            Spacer(Modifier.width(14.dp))
+
+            // Minimal Phone (4a) rear backplate silhouette with 6-zone vertical Glyph Bar + red indicator dot
+            Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(16.dp))
+                    .width(74.dp)
+                    .clip(RoundedCornerShape(18.dp))
                     .background(GlyphTokens.Bg)
-                    .border(1.dp, GlyphTokens.Hairline, RoundedCornerShape(16.dp))
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
+                    .border(1.dp, GlyphTokens.PillBorder, RoundedCornerShape(18.dp))
+                    .clickable(onClick = onToggleLamp)
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
             ) {
-                for (i in 0 until GlyphMath.ZONES) {
-                    val lv = (levels.getOrNull(i) ?: 0).coerceIn(0, 5)
-                    val hw = (hwLevels.getOrNull(i) ?: 0).coerceIn(0, 4000)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = "A${i + 1}",
-                            color = GlyphTokens.Subtle,
-                            style = MonoTelemetryStyle.copy(fontSize = 10.sp),
-                        )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(if (isLive) GlyphTokens.Red else GlyphTokens.RedDim),
+                )
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    for (i in 0 until GlyphMath.ZONES) {
+                        val hw = (hwLevels.getOrNull(i) ?: 0).coerceIn(0, 4000)
                         Box(
                             modifier = Modifier
-                                .width(34.dp)
-                                .height(8.dp)
-                                .clip(RoundedCornerShape(3.dp))
+                                .width(26.dp)
+                                .height(6.5.dp)
+                                .clip(RoundedCornerShape(3.5.dp))
                                 .background(GlyphTokens.ledColorHw(hw)),
-                        )
-                        Text(
-                            text = "L$lv",
-                            color = if (lv > 0) GlyphTokens.Ink else GlyphTokens.Subtle,
-                            style = MonoTelemetryStyle.copy(fontSize = 10.sp),
                         )
                     }
                 }
@@ -293,9 +305,9 @@ fun SwissCard(
 fun SectionLabel(text: String, modifier: Modifier = Modifier) {
     Text(
         text = text.uppercase(),
-        color = GlyphTokens.Muted,
+        color = GlyphTokens.Subtle,
         style = MonoTelemetryStyle.copy(fontSize = 11.sp, letterSpacing = 1.1.sp),
-        modifier = modifier.padding(start = 4.dp, top = 8.dp, bottom = 6.dp),
+        modifier = modifier.padding(start = 4.dp, top = 6.dp, bottom = 2.dp),
     )
 }
 
@@ -309,11 +321,12 @@ fun SheetHeader(
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
+                .heightIn(min = 40.dp)
                 .clip(RoundedCornerShape(GlyphTokens.PillRadius))
                 .background(GlyphTokens.Pill)
                 .border(1.dp, GlyphTokens.PillBorder, RoundedCornerShape(GlyphTokens.PillRadius))
                 .clickable(onClick = onBack)
-                .padding(horizontal = 12.dp, vertical = 7.dp),
+                .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -331,22 +344,22 @@ fun SheetHeader(
                 fontSize = 13.sp,
             )
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(12.dp))
         Text(
             text = title,
             color = GlyphTokens.Ink,
             fontFamily = GeistSans,
             fontWeight = FontWeight.Medium,
-            fontSize = 24.sp,
+            fontSize = 23.sp,
             letterSpacing = (-0.4).sp,
         )
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(3.dp))
         Text(
             text = subtitle,
             color = GlyphTokens.Muted,
             fontFamily = GeistSans,
             fontWeight = FontWeight.Normal,
-            fontSize = 13.sp,
+            fontSize = 12.5.sp,
             lineHeight = 18.sp,
         )
     }
@@ -362,6 +375,7 @@ fun SwissSwitchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -384,8 +398,8 @@ fun SwissSwitchRow(
                     text = subtitle,
                     color = GlyphTokens.Muted,
                     fontFamily = GeistSans,
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
+                    fontSize = 12.5.sp,
+                    lineHeight = 17.sp,
                 )
             }
         }
@@ -403,6 +417,10 @@ fun SwissSwitchRow(
     }
 }
 
+/**
+ * Horizontal `LazyRow` pill strip so discrete options (`80% / 85% / 90% / 95% / 100%`)
+ * NEVER squash or wrap awkwardly on Phone (4a)'s display width.
+ */
 @Composable
 fun <T> ChoiceChipsRow(
     items: List<T>,
@@ -410,16 +428,15 @@ fun <T> ChoiceChipsRow(
     labelOf: (T) -> String,
     onSelect: (T) -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        for (item in items) {
+        items(items) { item ->
             val isSel = item == selected
             Box(
                 modifier = Modifier
+                    .heightIn(min = 42.dp)
                     .clip(RoundedCornerShape(GlyphTokens.PillRadius))
                     .background(if (isSel) GlyphTokens.Ink else GlyphTokens.Pill)
                     .border(
@@ -428,14 +445,16 @@ fun <T> ChoiceChipsRow(
                         RoundedCornerShape(GlyphTokens.PillRadius),
                     )
                     .clickable { onSelect(item) }
-                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = labelOf(item),
                     color = if (isSel) GlyphTokens.Bg else GlyphTokens.Ink,
                     fontFamily = GeistMono,
                     fontWeight = FontWeight.Medium,
-                    fontSize = 12.sp,
+                    fontSize = 12.5.sp,
+                    maxLines = 1,
                 )
             }
         }
@@ -443,22 +462,24 @@ fun <T> ChoiceChipsRow(
 }
 
 /**
- * Pattern radio list where Nothing Red (#D71921) marks ONLY the selected radio dot.
- * Tapping any row selects it and triggers its single clean preview cycle.
+ * Pattern radio list with 48dp min touch targets and optional 1-line captions.
+ * Nothing Red (#D71921) marks strictly the selected radio dot.
  */
 @Composable
 fun <T> PatternRadioList(
     items: List<T>,
     selected: T,
     labelOf: (T) -> String,
+    captionOf: ((T) -> String)? = null,
     onSelectAndPreview: (T) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for ((index, item) in items.withIndex()) {
             val isSel = item == selected
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(GlyphTokens.InnerRadius))
                     .background(if (isSel) GlyphTokens.Pill else Color.Transparent)
                     .border(
@@ -467,7 +488,7 @@ fun <T> PatternRadioList(
                         RoundedCornerShape(GlyphTokens.InnerRadius),
                     )
                     .clickable { onSelectAndPreview(item) }
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -496,14 +517,23 @@ fun <T> PatternRadioList(
                     color = GlyphTokens.Subtle,
                     style = MonoTelemetryStyle.copy(fontSize = 11.sp),
                 )
-                Text(
-                    text = labelOf(item),
-                    color = if (isSel) GlyphTokens.Ink else GlyphTokens.Muted,
-                    fontFamily = GeistSans,
-                    fontWeight = if (isSel) FontWeight.Medium else FontWeight.Normal,
-                    fontSize = 14.sp,
-                    modifier = Modifier.weight(1f),
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = labelOf(item),
+                        color = if (isSel) GlyphTokens.Ink else GlyphTokens.Muted,
+                        fontFamily = GeistSans,
+                        fontWeight = if (isSel) FontWeight.Medium else FontWeight.Normal,
+                        fontSize = 15.sp,
+                    )
+                    if (captionOf != null) {
+                        Text(
+                            text = captionOf(item),
+                            color = GlyphTokens.Subtle,
+                            fontFamily = GeistSans,
+                            fontSize = 12.sp,
+                        )
+                    }
+                }
             }
         }
     }
@@ -535,6 +565,7 @@ fun SwissButton(
     }
     Row(
         modifier = modifier
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(GlyphTokens.PillRadius))
             .background(bg)
             .border(1.dp, borderColor, RoundedCornerShape(GlyphTokens.PillRadius))
@@ -558,6 +589,7 @@ fun SwissButton(
             fontFamily = GeistSans,
             fontWeight = FontWeight.Medium,
             fontSize = 14.sp,
+            maxLines = 1,
         )
     }
 }
@@ -582,7 +614,7 @@ fun SwissSliderRow(
                 color = GlyphTokens.Ink,
                 fontFamily = GeistSans,
                 fontWeight = FontWeight.Medium,
-                fontSize = 14.sp,
+                fontSize = 15.sp,
             )
             Text(
                 text = valueText,

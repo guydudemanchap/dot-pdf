@@ -316,8 +316,8 @@ class GlyphMonitorService : LifecycleService() {
                 val sec = (SystemClock.elapsedRealtime() - start) / 1000f
                 when {
                     c.chargeEnabled && t.charging && !ceilingFired && t.pct < c.chargeCeilingPct -> {
-                        // Passive charging climb is 100% SILENT
-                        val frame = GlyphPatterns.chargeFillFrame(
+                        // Passive charging climb is 100% SILENT — smooth 30 fps 12-bit kinetic modulator
+                        val hwFrame = GlyphPatterns.chargeFillHwFrame(
                             pattern = c.chargeFillPattern,
                             batteryPct = t.pct.toFloat(),
                             watts = t.watts,
@@ -326,9 +326,9 @@ class GlyphMonitorService : LifecycleService() {
                             ceilingPct = c.chargeCeilingPct,
                             scaleMode = c.chargeScaleMode,
                         )
-                        GlyphEngine.pushLiveFrame(
+                        GlyphEngine.pushLiveHwFrame(
                             owner = GlyphOwner.CHARGE,
-                            levels = frame,
+                            rawHw = hwFrame,
                             label = "Charge · ${t.pct}%",
                             eventCapPct = c.tuningFor(EventSlot.CEILING_FINALE).brightnessCapPct,
                         )
@@ -344,7 +344,7 @@ class GlyphMonitorService : LifecycleService() {
                     }
                     else -> break
                 }
-                delay(75L)
+                delay(33L)
             }
             GlyphEngine.releaseIfOwner(GlyphOwner.CHARGE)
             GlyphEngine.releaseIfOwner(GlyphOwner.REVERSE_SHARE)

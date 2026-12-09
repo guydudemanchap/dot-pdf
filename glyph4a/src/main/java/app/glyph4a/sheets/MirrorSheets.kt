@@ -47,14 +47,14 @@ import app.glyph4a.hardware.HapticCue
 import app.glyph4a.service.GlyphMonitorService
 import app.glyph4a.service.GlyphProgressListenerService
 import app.glyph4a.ui.ChoiceChipsRow
-import app.glyph4a.ui.EventTuningCard
+import app.glyph4a.ui.FineTuneCard
 import app.glyph4a.ui.GeistSans
 import app.glyph4a.ui.GlyphIcons
 import app.glyph4a.ui.GlyphTokens
-import app.glyph4a.ui.HardwareTwinHero
 import app.glyph4a.ui.PatternRadioList
 import app.glyph4a.ui.SectionLabel
 import app.glyph4a.ui.SheetHeader
+import app.glyph4a.ui.SoundPickerRow
 import app.glyph4a.ui.SwissButton
 import app.glyph4a.ui.SwissCard
 import app.glyph4a.ui.SwissSliderRow
@@ -75,13 +75,10 @@ import kotlin.math.sqrt
 @Composable
 fun VolumeProgressSheet(
     config: GlyphConfig,
-    levels: IntArray,
-    hwLevels: IntArray,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
     val listenerConnected by GlyphProgressListenerService.connected.collectAsState()
-    val liveProgress by GlyphProgressListenerService.progress.collectAsState()
 
     var testVol by remember { mutableIntStateOf(8) }
     var demoProgress by remember { mutableIntStateOf(60) }
@@ -97,25 +94,19 @@ fun VolumeProgressSheet(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         SheetHeader(
-            title = "Volume & Live Progress",
-            subtitle = "30-step hardware volume mirror (2 levels per click, zero end-chime) and numeric progress bar mirroring.",
+            title = "Volume & Progress",
+            subtitle = "Exact 2-level/click volume mirror (never an end-chime) and numeric progress bar mirroring.",
             onBack = onBack,
-        )
-
-        HardwareTwinHero(
-            levels = levels,
-            hwLevels = hwLevels,
-            subtitle = liveProgress?.let { "${it.title} · ${it.pct}%" } ?: "Vol $testVol/15 · 2 levels/click",
         )
 
         SectionLabel("Volume Mirror (0–15)")
         SwissCard {
             SwissSwitchRow(
                 title = "Volume Mirror",
-                subtitle = "Observes real Android media volume. Never plays an end-chime at 0% or 100%.",
+                subtitle = "Zero end-chime at 0% or 100%.",
                 checked = config.volumeMirrorEnabled,
                 onCheckedChange = { enabled ->
                     GlyphPrefs.update { it.copy(volumeMirrorEnabled = enabled) }
@@ -124,15 +115,15 @@ fun VolumeProgressSheet(
             )
             Spacer(Modifier.height(10.dp))
             SwissSwitchRow(
-                title = "14 ms Mechanical Tick",
-                subtitle = "Optional subtle dry click on each volume step (strictly zero end-chime).",
+                title = "14 ms Acoustic Tick",
+                subtitle = "Optional subtle step tick (strictly zero end-chime).",
                 checked = config.volumeMechanicalTick,
                 onCheckedChange = { tick -> GlyphPrefs.update { it.copy(volumeMechanicalTick = tick) } },
             )
             Spacer(Modifier.height(14.dp))
             SwissSliderRow(
-                label = "Interactive Volume Test",
-                valueText = "$testVol / 15 (${testVol * 2}/30 steps)",
+                label = "Test Volume",
+                valueText = "$testVol / 15",
                 value = testVol.toFloat(),
                 valueRange = 0f..15f,
                 steps = 14,
@@ -148,11 +139,11 @@ fun VolumeProgressSheet(
             )
         }
 
-        SectionLabel("Live Progress Mirror")
+        SectionLabel("Live Progress")
         SwissCard {
             SwissSwitchRow(
                 title = "Numeric progress notifications",
-                subtitle = "Mirrors active delivery, download, and timer progress bars via 30-step linear math.",
+                subtitle = "Mirrors active delivery, download, and timer progress bars.",
                 checked = config.progressMirrorEnabled,
                 onCheckedChange = { enabled ->
                     GlyphPrefs.update { it.copy(progressMirrorEnabled = enabled) }
@@ -161,7 +152,7 @@ fun VolumeProgressSheet(
             )
             Spacer(Modifier.height(12.dp))
             SwissButton(
-                text = if (listenerConnected) "Notification Access Connected" else "Grant Notification Access",
+                text = if (listenerConnected) "Notification Access Active" else "Grant Notification Access",
                 onClick = {
                     runCatching {
                         context.startActivity(
@@ -173,7 +164,7 @@ fun VolumeProgressSheet(
             )
             Spacer(Modifier.height(14.dp))
             SwissSliderRow(
-                label = "Progress Bar Demo",
+                label = "Progress Demo",
                 valueText = "$demoProgress%",
                 value = demoProgress.toFloat(),
                 valueRange = 0f..100f,
@@ -185,23 +176,17 @@ fun VolumeProgressSheet(
             )
         }
 
-        SectionLabel("Progress Complete Chime & Tuning")
-        EventTuningCard(
+        SoundPickerRow(
             slot = EventSlot.PROGRESS_COMPLETE,
-            config = config,
-            liveTestLabel = "Test 100% Progress Complete",
-            onLiveTest = {
-                GlyphEngine.playEventSequence(
-                    owner = GlyphOwner.PROGRESS,
-                    label = "Progress · Done",
-                    steps = GlyphPatterns.completionBloomSequence(),
-                    slot = EventSlot.PROGRESS_COMPLETE,
-                    force = true,
-                )
-            },
+            sound = config.soundFor(EventSlot.PROGRESS_COMPLETE),
         )
 
-        Spacer(Modifier.height(24.dp))
+        FineTuneCard(
+            slot = EventSlot.PROGRESS_COMPLETE,
+            config = config,
+        )
+
+        Spacer(Modifier.height(28.dp))
     }
 }
 
@@ -216,15 +201,12 @@ private enum class SoundInputMode(val label: String) {
 @Composable
 fun SoundRoomSheet(
     config: GlyphConfig,
-    levels: IntArray,
-    hwLevels: IntArray,
     onRequestMicPermission: () -> Unit,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
     var mode by remember { mutableStateOf(SoundInputMode.SYNTH_BEAT) }
     var running by remember { mutableStateOf(false) }
-    var liveLabel by remember { mutableStateOf("Ready") }
 
     fun stopSound() {
         running = false
@@ -257,7 +239,6 @@ fun SoundRoomSheet(
                             enabled = true
                         }
                     }.getOrNull()
-                    if (visualizer == null) liveLabel = "Visualizer busy — Synth fallback"
                 } else if (selectedMode == SoundInputMode.ROOM_MIC) {
                     val minBuf = AudioRecord.getMinBufferSize(44_100, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT).coerceAtLeast(2048)
                     recorder = runCatching {
@@ -292,7 +273,6 @@ fun SoundRoomSheet(
                                 high = (hSum / 96f * sens * 1.4f).coerceIn(0f, 1f)
                                 l = (bass * 0.55f + mid * 0.45f).coerceIn(0f, 1f)
                                 r = (mid * 0.45f + high * 0.55f).coerceIn(0f, 1f)
-                                liveLabel = "Media VU live"
                             }
                         }
                         selectedMode == SoundInputMode.ROOM_MIC && recorder != null -> {
@@ -312,7 +292,6 @@ fun SoundRoomSheet(
                                 bass = (level * (1f - zRatio * 0.6f)).coerceIn(0f, 1f)
                                 mid = level
                                 high = (level * (0.3f + zRatio * 0.9f)).coerceIn(0f, 1f)
-                                liveLabel = "Room Mic · ${(level * 100).roundToInt()}%"
                             }
                         }
                         else -> {
@@ -326,7 +305,6 @@ fun SoundRoomSheet(
                             high = (hat * sens * 0.65f).coerceIn(0f, 1f)
                             l = (bass * 0.7f + mid * 0.3f).coerceIn(0f, 1f)
                             r = (high * 0.65f + mid * 0.35f).coerceIn(0f, 1f)
-                            liveLabel = "Synth Beat · 124 BPM"
                         }
                     }
 
@@ -348,7 +326,7 @@ fun SoundRoomSheet(
                         timeSec = t,
                     )
                     GlyphEngine.pushLiveFrame(GlyphOwner.SOUND, frame, "Sound · ${cfg.soundMapping.label}")
-                    delay(45L)
+                    delay(40L)
                 }
             } finally {
                 running = false
@@ -366,7 +344,7 @@ fun SoundRoomSheet(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         SheetHeader(
             title = "Sound & Room",
@@ -374,10 +352,8 @@ fun SoundRoomSheet(
             onBack = onBack,
         )
 
-        HardwareTwinHero(levels = levels, hwLevels = hwLevels, subtitle = liveLabel)
-
         SwissCard {
-            Text(text = "Input source", color = GlyphTokens.Muted, fontFamily = GeistSans, fontSize = 12.sp)
+            Text(text = "Input source", color = GlyphTokens.Muted, fontFamily = GeistSans, fontSize = 12.5.sp)
             Spacer(Modifier.height(8.dp))
             ChoiceChipsRow(
                 items = SoundInputMode.entries,
@@ -407,7 +383,7 @@ fun SoundRoomSheet(
             )
         }
 
-        SectionLabel("8 Bar Mappings")
+        SectionLabel("Bar Mapping")
         SwissCard {
             PatternRadioList(
                 items = SoundMapping.entries,
@@ -425,7 +401,7 @@ fun SoundRoomSheet(
                                 val env = abs(sin(PI * t * 2.2)).toFloat()
                                 val frame = GlyphPatterns.soundMappingFrame(m, env, env * 0.8f, env, env * 0.7f, env * 0.5f, 1, t)
                                 GlyphEngine.pushLiveFrame(GlyphOwner.PREVIEW, frame, "Preview · ${m.label}")
-                                delay(50L)
+                                delay(45L)
                             }
                         }
                     }
@@ -433,7 +409,7 @@ fun SoundRoomSheet(
             )
         }
 
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(28.dp))
     }
 }
 
@@ -442,8 +418,6 @@ fun SoundRoomSheet(
 @Composable
 fun ShakePeekSheet(
     config: GlyphConfig,
-    levels: IntArray,
-    hwLevels: IntArray,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -475,24 +449,19 @@ fun ShakePeekSheet(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         SheetHeader(
             title = "Shake Peek",
-            subtitle = "Face-down shake gesture that reveals battery & thermal telemetry on A1–A6 with smooth phosphor melt.",
+            subtitle = "Face-down shake gesture that reveals battery & thermal status on A1–A6 without waking the screen.",
             onBack = onBack,
         )
 
-        HardwareTwinHero(
-            levels = levels,
-            hwLevels = hwLevels,
-            subtitle = "Hold ${String.format(Locale.US, "%.1fs", config.shakeHoldMs / 1000f)} · Battery ${battery.pct}%",
-        )
-
+        // 1. Primary Enable, Hold & Sensitivity
         SwissCard {
             SwissSwitchRow(
                 title = "Face-down Shake Peek",
-                subtitle = "Triggers only when Phone (4a) rests screen-down with the Glyph Bar facing up.",
+                subtitle = "Battery ${battery.pct}% · Hold ${String.format(Locale.US, "%.1fs", config.shakeHoldMs / 1000f)}",
                 checked = config.shakePeekEnabled,
                 onCheckedChange = { enabled ->
                     GlyphPrefs.update { it.copy(shakePeekEnabled = enabled) }
@@ -500,7 +469,7 @@ fun ShakePeekSheet(
                 },
             )
             Spacer(Modifier.height(14.dp))
-            Text(text = "Hold duration", color = GlyphTokens.Muted, fontFamily = GeistSans, fontSize = 12.sp)
+            Text(text = "Hold duration", color = GlyphTokens.Muted, fontFamily = GeistSans, fontSize = 12.5.sp)
             Spacer(Modifier.height(8.dp))
             ChoiceChipsRow(
                 items = listOf(1500L, 2500L, 4000L),
@@ -518,7 +487,8 @@ fun ShakePeekSheet(
             )
         }
 
-        SectionLabel("8 Peek Styles")
+        // 2. Peek Style Selector
+        SectionLabel("Peek Style")
         SwissCard {
             PatternRadioList(
                 items = ShakePeekStyle.entries,
@@ -530,17 +500,29 @@ fun ShakePeekSheet(
                     previewShake(style, ignoreCustom = true)
                 },
             )
+            Spacer(Modifier.height(14.dp))
+            SwissButton(
+                text = "Test Shake Peek",
+                icon = GlyphIcons.Play,
+                primaryWhite = true,
+                onClick = { previewShake() },
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
 
-        SectionLabel("Shake Peek Sound, Custom Slot & Haptics")
-        EventTuningCard(
+        // 3. Primary Sound Row
+        SoundPickerRow(
+            slot = EventSlot.SHAKE_PEEK,
+            sound = config.soundFor(EventSlot.SHAKE_PEEK),
+        )
+
+        // 4. Collapsible Fine-Tune
+        FineTuneCard(
             slot = EventSlot.SHAKE_PEEK,
             config = config,
             allowCustomComposerPattern = true,
-            liveTestLabel = "Test Shake Peek",
-            onLiveTest = { previewShake() },
         )
 
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(28.dp))
     }
 }

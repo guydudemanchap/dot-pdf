@@ -30,10 +30,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import app.glyph4a.core.GlyphMath
 import app.glyph4a.data.GlyphPrefs
 import app.glyph4a.hardware.GlyphAudio
 import app.glyph4a.hardware.GlyphEngine
+import app.glyph4a.hardware.GlyphHaptics
 import app.glyph4a.hardware.GlyphOwner
+import app.glyph4a.hardware.HapticCue
 import app.glyph4a.screens.GlyphRoute
 import app.glyph4a.screens.HomeScreen
 import app.glyph4a.service.GlyphMonitorService
@@ -95,6 +98,17 @@ class MainActivity : ComponentActivity() {
                     route = GlyphRoute.HOME
                 }
 
+                fun togglePowerBar() {
+                    if (GlyphEngine.owner.value != GlyphOwner.IDLE) {
+                        GlyphEngine.stopAll()
+                        GlyphHaptics.play(HapticCue.TICK)
+                    } else {
+                        // Silent steady lamp-check on A1..A6 (zero audio!)
+                        GlyphEngine.pushLiveFrame(GlyphOwner.PREVIEW, GlyphMath.full(5), "Bar On · Steady")
+                        GlyphHaptics.play(HapticCue.CLICK)
+                    }
+                }
+
                 BackHandler(enabled = route != GlyphRoute.HOME) {
                     navigateBackHome()
                 }
@@ -118,7 +132,7 @@ class MainActivity : ComponentActivity() {
                             GlyphPrefs.update { it.copy(sfxMuted = nextMuted) }
                             if (nextMuted) GlyphAudio.stopAllPlayback()
                         },
-                        onOff = { GlyphEngine.stopAll() },
+                        onTogglePower = ::togglePowerBar,
                     )
 
                     Box(
@@ -136,7 +150,12 @@ class MainActivity : ComponentActivity() {
                             when (target) {
                                 GlyphRoute.HOME -> HomeScreen(
                                     config = config,
+                                    levels = levels,
+                                    hwLevels = hwLevels,
+                                    hardwareLink = hardwareLink,
+                                    statusText = statusText,
                                     activeOwner = owner,
+                                    onToggleLamp = ::togglePowerBar,
                                     onOpen = { dest ->
                                         if (GlyphEngine.owner.value == GlyphOwner.PREVIEW) {
                                             GlyphEngine.stopAll()
@@ -145,17 +164,17 @@ class MainActivity : ComponentActivity() {
                                     },
                                 )
                                 GlyphRoute.SETTINGS -> SettingsSheet(config, ::navigateBackHome)
-                                GlyphRoute.CHARGE_CEILING -> ChargeCeilingSheet(config, levels, hwLevels, ::navigateBackHome)
-                                GlyphRoute.LOW_BATTERY -> LowBatterySheet(config, levels, hwLevels, ::navigateBackHome)
-                                GlyphRoute.REVERSE_SHARE -> ReverseShareSheet(config, levels, hwLevels, ::navigateBackHome)
-                                GlyphRoute.VOLUME_PROGRESS -> VolumeProgressSheet(config, levels, hwLevels, ::navigateBackHome)
-                                GlyphRoute.SOUND_ROOM -> SoundRoomSheet(config, levels, hwLevels, ::requestMicAndNotif, ::navigateBackHome)
-                                GlyphRoute.SHAKE_PEEK -> ShakePeekSheet(config, levels, hwLevels, ::navigateBackHome)
-                                GlyphRoute.LEVEL_TUNER -> LevelTunerSheet(levels, hwLevels, ::requestMicAndNotif, ::navigateBackHome)
-                                GlyphRoute.FOCUS_BREATH -> FocusBreathSheet(config, levels, hwLevels, ::navigateBackHome)
-                                GlyphRoute.METRONOME_DB -> MetronomeDbSheet(config, levels, hwLevels, ::requestMicAndNotif, ::navigateBackHome)
-                                GlyphRoute.ARCADE -> ArcadeSheet(config, levels, hwLevels, ::navigateBackHome)
-                                GlyphRoute.COMPOSER -> ComposerSheet(config, levels, hwLevels, ::navigateBackHome)
+                                GlyphRoute.CHARGE_CEILING -> ChargeCeilingSheet(config, ::navigateBackHome)
+                                GlyphRoute.LOW_BATTERY -> LowBatterySheet(config, ::navigateBackHome)
+                                GlyphRoute.REVERSE_SHARE -> ReverseShareSheet(config, ::navigateBackHome)
+                                GlyphRoute.VOLUME_PROGRESS -> VolumeProgressSheet(config, ::navigateBackHome)
+                                GlyphRoute.SOUND_ROOM -> SoundRoomSheet(config, ::requestMicAndNotif, ::navigateBackHome)
+                                GlyphRoute.SHAKE_PEEK -> ShakePeekSheet(config, ::navigateBackHome)
+                                GlyphRoute.LEVEL_TUNER -> LevelTunerSheet(::requestMicAndNotif, ::navigateBackHome)
+                                GlyphRoute.FOCUS_BREATH -> FocusBreathSheet(config, ::navigateBackHome)
+                                GlyphRoute.METRONOME_DB -> MetronomeDbSheet(config, ::requestMicAndNotif, ::navigateBackHome)
+                                GlyphRoute.ARCADE -> ArcadeSheet(config, levels, ::navigateBackHome)
+                                GlyphRoute.COMPOSER -> ComposerSheet(config, ::navigateBackHome)
                             }
                         }
                     }

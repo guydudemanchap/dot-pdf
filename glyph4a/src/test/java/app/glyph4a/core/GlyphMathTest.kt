@@ -126,8 +126,14 @@ class GlyphMathTest {
     }
 
     @Test
-    fun all16SculptedChimes_peakNormalizedStereoAndSilentZero() {
-        assertEquals(16, BuiltInChime.entries.size)
+    fun semanticAcousticChimes_cleanlyNormalizedTo072AndCuratedPerSlot() {
+        assertEquals(5, EventSlot.CEILING_FINALE.curatedChimes.size)
+        assertEquals(5, EventSlot.LOW_BATTERY.curatedChimes.size)
+        assertEquals(3, EventSlot.REVERSE_FLOOR.curatedChimes.size)
+        assertTrue(BuiltInChime.WARM_RESOLVE in EventSlot.CEILING_FINALE.curatedChimes)
+        assertTrue(BuiltInChime.LOW_DESK_TAP in EventSlot.LOW_BATTERY.curatedChimes)
+        assertFalse(BuiltInChime.POWER_DOWN in EventSlot.CEILING_FINALE.curatedChimes)
+
         for (chime in BuiltInChime.entries) {
             val pcm = GlyphAudio.synthesizeChimeStereo(chime)
             if (chime == BuiltInChime.SILENT) {
@@ -135,8 +141,25 @@ class GlyphMathTest {
             } else {
                 assertTrue("${chime.name} must be stereo even length", pcm.isNotEmpty() && pcm.size % 2 == 0)
                 val peak = pcm.maxOf { abs(it.toInt()) } / 32767.0
-                assertTrue("${chime.name} peak=$peak should be normalized near 0.88", peak in 0.80..0.92)
+                assertTrue("${chime.name} peak=$peak must be cleanly normalized near 0.72 (zero clip)", peak in 0.65..0.76)
             }
+        }
+    }
+
+    @Test
+    fun kineticChargingModulators_all8ProduceAlive12BitMotion() {
+        assertEquals(8, ChargeFillPattern.entries.size)
+        for (mod in ChargeFillPattern.entries) {
+            val f0 = GlyphPatterns.chargeFillHwFrame(mod, batteryPct = 62f, watts = 36f, tempC = 33f, timeSec = 0.05f, ceilingPct = 90)
+            val f1 = GlyphPatterns.chargeFillHwFrame(mod, batteryPct = 62f, watts = 36f, tempC = 33f, timeSec = 0.45f, ceilingPct = 90)
+            val f2 = GlyphPatterns.chargeFillHwFrame(mod, batteryPct = 62f, watts = 36f, tempC = 33f, timeSec = 0.95f, ceilingPct = 90)
+            for (f in listOf(f0, f1, f2)) {
+                assertEquals(6, f.size)
+                assertTrue("${mod.name} must stay within 0..4000", f.all { it in 0..4000 })
+                assertTrue("${mod.name} must light at least one zone", f.any { it > 0 })
+            }
+            val moves = !f0.contentEquals(f1) || !f1.contentEquals(f2)
+            assertTrue("${mod.name} must be kinetic over time", moves)
         }
     }
 
@@ -175,7 +198,7 @@ class GlyphMathTest {
             chargeScaleMode = ChargeScaleMode.CEILING_EXACT,
             soundSlots = GlyphConfig().soundSlots + (EventSlot.CEILING_FINALE to SoundSlotConfig(
                 sourceType = SoundSourceType.IMPORTED_FILE,
-                chime = BuiltInChime.CRYSTAL_BLOOM,
+                chime = BuiltInChime.WARM_RESOLVE,
                 customUri = "content://com.android.externalstorage/chime.flac",
                 customTitle = "Studio Chime",
                 trimStartMs = 1500L,

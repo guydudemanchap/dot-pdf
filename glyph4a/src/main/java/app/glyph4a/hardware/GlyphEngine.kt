@@ -369,6 +369,31 @@ object GlyphEngine {
         applyHwInternal(GlyphMath.levelsToHw(clamped, cap), clamped)
     }
 
+    /** Push a live 12-bit (`0..4000`) frame directly for smooth 30 fps kinetic modulators. */
+    fun pushLiveHwFrame(
+        owner: GlyphOwner,
+        rawHw: IntArray,
+        label: String = owner.label,
+        eventCapPct: Int = 100,
+    ) {
+        synchronized(ownerLock) {
+            if (_owner.value != owner) {
+                if (_owner.value != GlyphOwner.IDLE && _owner.value.priority > owner.priority) return
+                activeJob?.cancel()
+                activeJob = null
+                _owner.value = owner
+            }
+            _statusText.value = label
+        }
+        val cap = effectiveMaxHwLight(GlyphPrefs.config.value, eventCapPct)
+        val scale = cap / GlyphMath.MAX_HW_LIGHT.toFloat()
+        val scaled = IntArray(GlyphMath.ZONES) { i ->
+            val v = (rawHw.getOrNull(i) ?: 0).coerceIn(0, GlyphMath.MAX_HW_LIGHT)
+            if (v <= 0) 0 else (v * scale).roundToInt().coerceIn(80, cap)
+        }
+        applyHwInternal(scaled, GlyphMath.hwToLevels(scaled))
+    }
+
     /** Release ownership only if [owner] is currently the active owner. */
     fun releaseIfOwner(owner: GlyphOwner) {
         synchronized(ownerLock) {

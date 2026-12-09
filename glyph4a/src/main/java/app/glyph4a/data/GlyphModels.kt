@@ -30,38 +30,33 @@ enum class LowCooldown(val label: String, val ms: Long) {
     FIFTEEN_MIN("15m", 15 * 60_000L),
 }
 
-enum class SoundGroup(val label: String) {
-    TACTILE("Tactile"),
-    HARMONIC("Harmonic"),
-    DEEP("Deep"),
-    MINIMAL("Minimal"),
-}
+/**
+ * Context-specific semantic chimes ("Something Must Sound Like Something").
+ * Synthesized purely from clean musical acoustics (fundamental + soft 2nd/3rd harmonics,
+ * 8 ms cosine fade-in, natural exponential release, 48 kHz stereo normalized to 0.72).
+ */
+enum class BuiltInChime(val label: String, val caption: String) {
+    // Charge Ceiling Finale ("Ascending / Resolved")
+    WARM_RESOLVE("Warm Resolve", "Staggered Cmaj9 chord"),
+    ASCENDING_FIFTH("Ascending Fifth", "C5 → G5 lift"),
+    RISING_TRIAD("Rising Triad", "F4 → A4 → C5"),
+    CRISP_DONE("Crisp Done", "880 → 1175 Hz double-tap"),
 
-/** 16 sculpted 48 kHz stereo PCM DSP chimes organized into 4 Swiss-curated groups. */
-enum class BuiltInChime(val label: String, val group: SoundGroup) {
-    // Tactile
-    DESK_KNOCK("Desk Knock", SoundGroup.TACTILE),
-    BRAUN_RELAY("Braun Relay", SoundGroup.TACTILE),
-    CARBON_TICK("Carbon Tick", SoundGroup.TACTILE),
-    POCKET_OPERATOR("Pocket Operator", SoundGroup.TACTILE),
+    // Low Battery ("Low / Draining / Descending")
+    POWER_DOWN("Power Down", "E4 → C4 → A3 descent"),
+    LOW_DESK_TAP("Low Desk Tap", "Two 220 Hz pulses → 147 Hz knock"),
+    DRAINING_SIGH("Draining Sigh", "B3 → A3 downward glide"),
+    MUTED_WARNING("Muted Warning", "D4 → B3 minor third"),
 
-    // Harmonic
-    NOTHING_GLASS("Nothing Glass", SoundGroup.HARMONIC),
-    CRYSTAL_BLOOM("Crystal Bloom", SoundGroup.HARMONIC),
-    ANALOG_RHODES("Analog Rhodes", SoundGroup.HARMONIC),
-    BELL_SHIMMER("Bell Shimmer", SoundGroup.HARMONIC),
+    // Reverse Share Floor
+    FLOOR_DROP("Floor Drop", "G4 → D4 drop"),
 
-    // Deep
-    SUB_THUD_RESOLVE("Sub Thud + Resolve", SoundGroup.DEEP),
-    PULSE_808("808 Pulse", SoundGroup.DEEP),
-    SONAR_DEEP("Sonar Deep", SoundGroup.DEEP),
-    LOW_EMBER("Low Ember", SoundGroup.DEEP),
+    // Utility / Shake Peek / Metronome
+    SOFT_WOOD_TAP("Soft Wood Tap", "18 ms warm 520 Hz tap"),
+    GLASS_PIN("Glass Pin", "28 ms 1175 Hz pin"),
 
-    // Minimal
-    TEENAGE_PERC("Teenage Perc", SoundGroup.MINIMAL),
-    SOFT_MARIMBA("Soft Marimba", SoundGroup.MINIMAL),
-    WARM_PING("Warm Ping", SoundGroup.MINIMAL),
-    SILENT("Silent", SoundGroup.MINIMAL),
+    // Universal Silent
+    SILENT("Silent", "Visual & haptic only"),
 }
 
 enum class SoundSourceType {
@@ -78,20 +73,83 @@ enum class SoundMaxDuration(val label: String, val ms: Long) {
     FULL("Full", 0L),
 }
 
-enum class EventSlot(val label: String) {
-    CEILING_FINALE("Charge Ceiling Finale"),
-    LOW_BATTERY("Low Battery"),
-    SHAKE_PEEK("Shake Peek"),
-    FOCUS_COMPLETE("Focus Complete"),
-    REVERSE_FLOOR("Reverse Share Floor"),
-    PROGRESS_COMPLETE("Progress Complete"),
-    METRONOME("Metronome"),
-    COMPOSER("Composer"),
+enum class EventSlot(val label: String, val curatedChimes: List<BuiltInChime>) {
+    CEILING_FINALE(
+        "Charge Ceiling Finale",
+        listOf(
+            BuiltInChime.WARM_RESOLVE,
+            BuiltInChime.ASCENDING_FIFTH,
+            BuiltInChime.RISING_TRIAD,
+            BuiltInChime.CRISP_DONE,
+            BuiltInChime.SILENT,
+        ),
+    ),
+    LOW_BATTERY(
+        "Low Battery",
+        listOf(
+            BuiltInChime.POWER_DOWN,
+            BuiltInChime.LOW_DESK_TAP,
+            BuiltInChime.DRAINING_SIGH,
+            BuiltInChime.MUTED_WARNING,
+            BuiltInChime.SILENT,
+        ),
+    ),
+    REVERSE_FLOOR(
+        "Reverse Share Floor",
+        listOf(
+            BuiltInChime.FLOOR_DROP,
+            BuiltInChime.POWER_DOWN,
+            BuiltInChime.SILENT,
+        ),
+    ),
+    SHAKE_PEEK(
+        "Shake Peek",
+        listOf(
+            BuiltInChime.SOFT_WOOD_TAP,
+            BuiltInChime.GLASS_PIN,
+            BuiltInChime.SILENT,
+        ),
+    ),
+    FOCUS_COMPLETE(
+        "Focus Complete",
+        listOf(
+            BuiltInChime.WARM_RESOLVE,
+            BuiltInChime.ASCENDING_FIFTH,
+            BuiltInChime.SOFT_WOOD_TAP,
+            BuiltInChime.SILENT,
+        ),
+    ),
+    PROGRESS_COMPLETE(
+        "Progress Complete",
+        listOf(
+            BuiltInChime.WARM_RESOLVE,
+            BuiltInChime.ASCENDING_FIFTH,
+            BuiltInChime.SOFT_WOOD_TAP,
+            BuiltInChime.SILENT,
+        ),
+    ),
+    METRONOME(
+        "Metronome",
+        listOf(
+            BuiltInChime.SOFT_WOOD_TAP,
+            BuiltInChime.GLASS_PIN,
+            BuiltInChime.SILENT,
+        ),
+    ),
+    COMPOSER(
+        "Composer",
+        listOf(
+            BuiltInChime.WARM_RESOLVE,
+            BuiltInChime.ASCENDING_FIFTH,
+            BuiltInChime.SOFT_WOOD_TAP,
+            BuiltInChime.SILENT,
+        ),
+    ),
 }
 
 data class SoundSlotConfig(
     val sourceType: SoundSourceType = SoundSourceType.BUILT_IN,
-    val chime: BuiltInChime = BuiltInChime.CRYSTAL_BLOOM,
+    val chime: BuiltInChime = BuiltInChime.WARM_RESOLVE,
     val customUri: String? = null,
     val customTitle: String? = null,
     val trimStartMs: Long = 0L,
@@ -111,11 +169,11 @@ data class SoundSlotConfig(
 }
 
 data class EventTuning(
-    val customPatternSlot: Int? = null, // 0..5 index into composerSlots; null = built-in
-    val speed: Float = 1.0f,            // 0.5, 0.75, 1.0, 1.5, 2.0
-    val brightnessCapPct: Int = 100,    // 15..100
+    val customPatternSlot: Int? = null,
+    val speed: Float = 1.0f,
+    val brightnessCapPct: Int = 100,
     val hapticPunch: HapticPunch = HapticPunch.CRISP,
-    val repeatCount: Int = 1,           // 1, 2, 3
+    val repeatCount: Int = 1,
 )
 
 data class ComposerSlot(
@@ -128,22 +186,22 @@ data class ComposerSlot(
 }
 
 fun defaultSoundSlots(): Map<EventSlot, SoundSlotConfig> = mapOf(
-    EventSlot.CEILING_FINALE to SoundSlotConfig(chime = BuiltInChime.CRYSTAL_BLOOM),
-    EventSlot.LOW_BATTERY to SoundSlotConfig(chime = BuiltInChime.DESK_KNOCK),
+    EventSlot.CEILING_FINALE to SoundSlotConfig(chime = BuiltInChime.WARM_RESOLVE),
+    EventSlot.LOW_BATTERY to SoundSlotConfig(chime = BuiltInChime.LOW_DESK_TAP),
+    EventSlot.REVERSE_FLOOR to SoundSlotConfig(chime = BuiltInChime.FLOOR_DROP),
     EventSlot.SHAKE_PEEK to SoundSlotConfig(chime = BuiltInChime.SILENT),
-    EventSlot.FOCUS_COMPLETE to SoundSlotConfig(chime = BuiltInChime.NOTHING_GLASS),
-    EventSlot.REVERSE_FLOOR to SoundSlotConfig(chime = BuiltInChime.SUB_THUD_RESOLVE),
-    EventSlot.PROGRESS_COMPLETE to SoundSlotConfig(chime = BuiltInChime.BELL_SHIMMER),
-    EventSlot.METRONOME to SoundSlotConfig(chime = BuiltInChime.BRAUN_RELAY),
-    EventSlot.COMPOSER to SoundSlotConfig(chime = BuiltInChime.SOFT_MARIMBA),
+    EventSlot.FOCUS_COMPLETE to SoundSlotConfig(chime = BuiltInChime.WARM_RESOLVE),
+    EventSlot.PROGRESS_COMPLETE to SoundSlotConfig(chime = BuiltInChime.ASCENDING_FIFTH),
+    EventSlot.METRONOME to SoundSlotConfig(chime = BuiltInChime.SOFT_WOOD_TAP),
+    EventSlot.COMPOSER to SoundSlotConfig(chime = BuiltInChime.SOFT_WOOD_TAP),
 )
 
 fun defaultEventTuning(): Map<EventSlot, EventTuning> = mapOf(
     EventSlot.CEILING_FINALE to EventTuning(hapticPunch = HapticPunch.HEAVY),
     EventSlot.LOW_BATTERY to EventTuning(hapticPunch = HapticPunch.HEAVY),
+    EventSlot.REVERSE_FLOOR to EventTuning(hapticPunch = HapticPunch.HEAVY),
     EventSlot.SHAKE_PEEK to EventTuning(hapticPunch = HapticPunch.CRISP),
     EventSlot.FOCUS_COMPLETE to EventTuning(hapticPunch = HapticPunch.SUBTLE),
-    EventSlot.REVERSE_FLOOR to EventTuning(hapticPunch = HapticPunch.HEAVY),
     EventSlot.PROGRESS_COMPLETE to EventTuning(hapticPunch = HapticPunch.CRISP),
     EventSlot.METRONOME to EventTuning(hapticPunch = HapticPunch.CRISP),
     EventSlot.COMPOSER to EventTuning(hapticPunch = HapticPunch.SUBTLE),
@@ -174,7 +232,7 @@ data class GlyphConfig(
     val chargeEnabled: Boolean = false,
     val chargeCeilingPct: Int = 85,
     val chargeScaleMode: ChargeScaleMode = ChargeScaleMode.FULL_100,
-    val chargeFillPattern: ChargeFillPattern = ChargeFillPattern.LINEAR_30,
+    val chargeFillPattern: ChargeFillPattern = ChargeFillPattern.LIQUID_SURGE,
     val ceilingFinalePattern: CeilingFinalePattern = CeilingFinalePattern.ONE_TWO_THREE_FULL,
     // 2. Low Battery
     val lowBatteryEnabled: Boolean = false,

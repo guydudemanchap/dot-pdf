@@ -2,12 +2,15 @@ package app.glyph4a.core
 
 import app.glyph4a.data.ChargeScaleMode
 import app.glyph4a.data.ComposerSlot
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * Single timed keyframe in a 12-bit snap-attack & phosphor-melt Glyph Bar choreography.
- * [meltTauMs] controls exponential phosphor decay time-constant (`0f` = instant hard cut).
  */
 data class GlyphStep(
     val levels: IntArray,
@@ -17,13 +20,13 @@ data class GlyphStep(
 ) {
     enum class Cue {
         NONE,
-        SLOT_SOUND,      // Triggers the event's configured SoundSlotConfig
-        FINALE_SLAM,     // Heavy PRIMITIVE_THUD + PRIMITIVE_LOW_TICK slam + SLOT_SOUND
-        DESK_KNOCK,      // Sharp PRIMITIVE_THUD desk-knock + SLOT_SOUND
-        ASCEND_1,        // Crisp ascending PRIMITIVE_TICK (1)
-        ASCEND_2,        // Crisp ascending PRIMITIVE_TICK (2)
-        ASCEND_3,        // Crisp ascending PRIMITIVE_TICK (3)
-        LOW_TICK,        // Taut PRIMITIVE_LOW_TICK
+        SLOT_SOUND,
+        FINALE_SLAM,
+        DESK_KNOCK,
+        ASCEND_1,
+        ASCEND_2,
+        ASCEND_3,
+        LOW_TICK,
         HAPTIC_TICK,
         HAPTIC_CLICK,
         SHAKE_PEEK,
@@ -37,19 +40,17 @@ data class GlyphStep(
         31 * (31 * (31 * levels.contentHashCode() + durationMs.hashCode()) + cue.hashCode()) + meltTauMs.hashCode()
 }
 
-// ------------------------------------------------------------------ 10 Charge Fill Patterns
+// ------------------------------------------------------------------ 8 Kinetic 12-Bit Charging Modulators
 
-enum class ChargeFillPattern(val label: String) {
-    SEQUENTIAL_CLIMB("Sequential Climb"),
-    LINEAR_30("30-Step Linear"),
-    SPLIT_BATT_WATTS("Split Batt + Watts"),
-    PHOSPHOR_WAVE("Phosphor Wave"),
-    BREATHING_CAP("Breathing Cap"),
-    DROPLET_STACK("Droplet Stack"),
-    CENTER_OUTWARD("Center Outward Fill"),
-    LADDER_SPARK("Ladder Spark"),
-    THERMAL_EQUILIBRIUM("Thermal Equilibrium"),
-    MINIMAL_FRONTIER("Minimal Frontier Tip"),
+enum class ChargeFillPattern(val label: String, val caption: String) {
+    LIQUID_SURGE("Liquid Surge", "Rising 4000 energy wave from USB-C"),
+    GRAVITY_DROPLET("Gravity Droplet", "Accelerating drop + impact shockwave"),
+    HEARTBEAT_CONDUIT("Heartbeat Conduit", "Watt-scaled organic lub-dub pulse"),
+    PLASMA_LADDER("Plasma Ladder", "Fast 4000 sparks + phosphor trails"),
+    SPLIT_POWER_FLOW("Split Power Flow", "A4–A6 battery · A1–A3 watt pulse"),
+    CENTER_MAGNET("Center Magnet", "Symmetric pull into A3+A4 core"),
+    LIGHTHOUSE_SWEEP("Lighthouse Sweep", "Calm 900 base + 1.8s climbing beam"),
+    MINIMAL_FRONTIER("Minimal Frontier", "Nightstand breathing frontier tip"),
 }
 
 // ------------------------------------------------------------------ 9 Ceiling Finale Patterns
@@ -107,12 +108,15 @@ enum class SoundMapping(val label: String) {
 }
 
 /**
- * Pure-Kotlin deterministic frame & sequence generators with 12-bit snap-attack + phosphor-melt timing.
+ * Pure-Kotlin 12-bit (`0..4000`) kinetic charging modulators and deterministic pattern choreographies.
  */
 object GlyphPatterns {
 
-    /** Renders a live frame for any of the 10 Charge Fill Patterns (always silent). */
-    fun chargeFillFrame(
+    /**
+     * Renders a genuinely alive **12-bit (`0..4000`, 30 fps smooth)** frame for all 8 kinetic
+     * charging modulators (strictly silent while charging).
+     */
+    fun chargeFillHwFrame(
         pattern: ChargeFillPattern,
         batteryPct: Float,
         watts: Float,
@@ -127,60 +131,172 @@ object GlyphPatterns {
         } else {
             pct
         }
-        val base = GlyphMath.chargeScaledLevels(pct, ceilingPct, scaleMode, topDown = false)
-        val frontier = (5 - ((effPct / 100f) * 5.99f).toInt().coerceIn(0, 5))
+        val baseLevels = GlyphMath.chargeScaledLevels(pct, ceilingPct, scaleMode, topDown = false)
+        // Highest active (frontier) zone index (0 = A1 top .. 5 = A6 bottom)
+        val frontier = (0..5).firstOrNull { baseLevels[it] > 0 } ?: 5
+        val litCount = (6 - frontier).coerceIn(1, 6)
+        val wattNorm = (watts / 45f).coerceIn(0f, 1f)
+
         return when (pattern) {
-            ChargeFillPattern.SEQUENTIAL_CLIMB -> {
-                val out = base.copyOf()
-                val sweep = 5 - ((timeSec * 4.5f).toInt() % (6 - frontier).coerceAtLeast(1))
-                if (sweep in 0..5) out[sweep] = maxOf(out[sweep], 5)
+            // 1. Liquid Surge (Default): Filled bars hold steady 2200 while a bright 4000 wave climbs A6 -> frontier and flares
+            ChargeFillPattern.LIQUID_SURGE -> {
+                val cycle = (timeSec * 0.72f) % 1f // 1.38 s organic surge
+                val out = IntArray(6) { i ->
+                    val lv = baseLevels[i]
+                    if (lv == 0) 0 else (2200f * (lv / 5f)).roundToInt().coerceAtLeast(320)
+                }
+                if (cycle < 0.70f) {
+                    val u = cycle / 0.70f
+                    val head = 5f - u * (5 - frontier).coerceAtLeast(1)
+                    for (i in frontier..5) {
+                        val d = abs(i - head)
+                        val boost = (1800f * exp(-(d * d * 2.1).toDouble())).roundToInt()
+                        out[i] = (out[i] + boost).coerceIn(0, GlyphMath.MAX_HW_LIGHT)
+                    }
+                } else {
+                    // Soft frontier flare & melt down
+                    val u = (cycle - 0.70f) / 0.30f
+                    val flare = (1800f * exp(-u * 3.8)).roundToInt()
+                    out[frontier] = (out[frontier] + flare).coerceIn(0, GlyphMath.MAX_HW_LIGHT)
+                }
                 out
             }
-            ChargeFillPattern.LINEAR_30 -> base
-            ChargeFillPattern.SPLIT_BATT_WATTS -> {
-                val wattPct = (watts / 50f * 100f).coerceIn(0f, 100f)
-                GlyphMath.splitDual(topPct = effPct, bottomPct = wattPct)
+
+            // 2. Gravity Droplet: Bright 4000 droplet accelerates from A1 into the charge stack + +600 impact shockwave
+            ChargeFillPattern.GRAVITY_DROPLET -> {
+                val baseHw = IntArray(6) { i ->
+                    val lv = baseLevels[i]
+                    if (lv == 0) 0 else (2000f * (lv / 5f)).roundToInt().coerceAtLeast(300)
+                }
+                val cycle = (timeSec * 0.68f) % 1f
+                if (cycle < 0.56f && frontier > 0) {
+                    val u = cycle / 0.56f
+                    val pos = (u * u) * frontier // Quadratic gravity acceleration A1(0) -> frontier
+                    for (i in 0 until frontier) {
+                        val d = abs(i - pos)
+                        val drop = (4000.0 * exp(-(d * d * 4.5))).roundToInt()
+                        baseHw[i] = maxOf(baseHw[i], drop)
+                    }
+                } else {
+                    // Impact ripple shockwave (+600) cascading down the lit stack
+                    val u = ((cycle - 0.56f) / 0.44f).coerceIn(0f, 1f)
+                    val wavePos = frontier + u * (5 - frontier).coerceAtLeast(1)
+                    val decay = exp(-u * 2.6)
+                    for (i in frontier..5) {
+                        val d = abs(i - wavePos)
+                        val ripple = (600.0 * decay * exp(-(d * d * 2.4))).roundToInt()
+                        baseHw[i] = (baseHw[i] + ripple).coerceIn(0, GlyphMath.MAX_HW_LIGHT)
+                    }
+                    if (u < 0.25f) {
+                        baseHw[frontier] = (baseHw[frontier] + (1400.0 * (1.0 - u / 0.25)).roundToInt()).coerceAtMost(4000)
+                    }
+                }
+                baseHw
             }
-            ChargeFillPattern.PHOSPHOR_WAVE -> {
-                val out = base.copyOf()
-                val head = 5f - ((timeSec * 3.2f) % 6f)
+
+            // 3. Heartbeat Conduit: Organic lub-dub (1600 -> 3600 -> 2100 -> 3000 -> 1600) scaled by charging wattage
+            ChargeFillPattern.HEARTBEAT_CONDUIT -> {
+                val bpm = 54f + wattNorm * 38f // 54..92 BPM
+                val phase = (timeSec * (bpm / 60f)) % 1f
+                val pulseHw = when {
+                    phase < 0.14f -> {
+                        val u = phase / 0.14f
+                        1600f + 2000f * (0.5f - 0.5f * cos(PI * u).toFloat())
+                    }
+                    phase < 0.28f -> {
+                        val u = (phase - 0.14f) / 0.14f
+                        3600f - 1500f * u
+                    }
+                    phase < 0.42f -> {
+                        val u = (phase - 0.28f) / 0.14f
+                        2100f + 900f * (0.5f - 0.5f * cos(PI * u).toFloat())
+                    }
+                    phase < 0.68f -> {
+                        val u = (phase - 0.42f) / 0.26f
+                        3000f - 1400f * u
+                    }
+                    else -> 1600f
+                }
+                IntArray(6) { i ->
+                    val lv = baseLevels[i]
+                    if (lv == 0) 0 else (pulseHw * (lv / 5f)).roundToInt().coerceIn(240, GlyphMath.MAX_HW_LIGHT)
+                }
+            }
+
+            // 4. Plasma Ladder: Fast 4000 micro-sparks zip up A6 -> frontier with phosphor trails (4000 -> 1500 -> 450)
+            ChargeFillPattern.PLASMA_LADDER -> {
+                val baseHw = IntArray(6) { i ->
+                    val lv = baseLevels[i]
+                    if (lv == 0) 0 else (1100f * (lv / 5f)).roundToInt()
+                }
+                val head = 5f - ((timeSec * (4.2f + wattNorm * 2.4f)) % (litCount + 1.5f))
                 for (i in frontier..5) {
+                    val lag = i - head // trailing below the rising head
+                    if (lag >= -0.35f && lag <= 2.6f) {
+                        val spark = if (lag < 0f) {
+                            (4000.0 * (1.0 + lag / 0.35)).roundToInt()
+                        } else {
+                            (4000.0 * exp(-lag * 1.05)).roundToInt()
+                        }
+                        baseHw[i] = maxOf(baseHw[i], spark).coerceIn(0, GlyphMath.MAX_HW_LIGHT)
+                    }
+                }
+                baseHw
+            }
+
+            // 5. Split Power Flow: A4-A6 exact battery % fill; A1-A3 kinetic wattage pulse
+            ChargeFillPattern.SPLIT_POWER_FLOW -> {
+                val split = GlyphMath.splitDual(topPct = 0f, bottomPct = effPct, bottomDownward = false)
+                val out = GlyphMath.levelsToHw(split)
+                val rateHz = 0.55f + wattNorm * 2.0f
+                val peak = 950f + wattNorm * 3050f
+                val head = 2f - ((timeSec * rateHz) % 3f) // climbs A3(2) -> A1(0)
+                for (i in 0..2) {
                     val d = abs(i - head)
-                    val glow = GlyphMath.phosphorDecay(d * 0.4f, alpha = 2.4f, peak = 5)
-                    out[i] = maxOf(out[i], glow)
+                    val glow = (peak * exp(-(d * d * 2.2).toDouble())).roundToInt()
+                    out[i] = glow.coerceIn(if (wattNorm > 0.05f) 180 else 0, GlyphMath.MAX_HW_LIGHT)
                 }
                 out
             }
-            ChargeFillPattern.BREATHING_CAP -> {
-                val out = base.copyOf()
-                out[frontier] = GlyphMath.breathLevel((timeSec * 0.65f) % 1f, minLevel = 1, maxLevel = 5)
-                out
+
+            // 6. Center Magnet: Energy pulls symmetrically inward from A1 & A6 into A3+A4 core, expanding with charge
+            ChargeFillPattern.CENTER_MAGNET -> {
+                val core = GlyphMath.levelsToHw(GlyphMath.centerOutward(effPct), maxHwCap = 2400)
+                val u = (timeSec * 0.95f) % 1f
+                val ringPos = (1f - u) * 2.2f // pulls from outer (2) inward to core (0)
+                for (ring in 0..2) {
+                    val d = abs(ring - ringPos)
+                    val pull = (2200.0 * exp(-(d * d * 3.0))).roundToInt()
+                    core[2 - ring] = (core[2 - ring] + pull).coerceIn(0, GlyphMath.MAX_HW_LIGHT)
+                    core[3 + ring] = (core[3 + ring] + pull).coerceIn(0, GlyphMath.MAX_HW_LIGHT)
+                }
+                core
             }
-            ChargeFillPattern.DROPLET_STACK -> {
-                val out = base.copyOf()
-                val dropIdx = ((timeSec * 5.0f).toInt() % (frontier + 1).coerceAtLeast(1))
-                if (dropIdx < frontier) {
-                    out[dropIdx] = 4
-                    if (dropIdx > 0) out[dropIdx - 1] = maxOf(out[dropIdx - 1], 1)
+
+            // 7. Lighthouse Sweep: Calm 900 base glow on filled bars + hypnotic slow 4000 beam every 1.8s
+            ChargeFillPattern.LIGHTHOUSE_SWEEP -> {
+                val out = IntArray(6) { i ->
+                    val lv = baseLevels[i]
+                    if (lv == 0) 0 else (900f * (lv / 5f)).roundToInt().coerceAtLeast(220)
+                }
+                val cycle = (timeSec / 1.8f) % 1f
+                val beam = 5f - cycle * 5.6f
+                for (i in frontier..5) {
+                    val d = abs(i - beam)
+                    val add = (3100.0 * exp(-(d * d * 2.6))).roundToInt()
+                    out[i] = (out[i] + add).coerceIn(0, GlyphMath.MAX_HW_LIGHT)
                 }
                 out
             }
-            ChargeFillPattern.CENTER_OUTWARD -> GlyphMath.centerOutward(effPct)
-            ChargeFillPattern.LADDER_SPARK -> {
-                val out = base.copyOf()
-                val spark = 5 - ((timeSec * 7.5f).toInt() % 6)
-                out[spark] = if (spark >= frontier) 5 else 2
-                out
-            }
-            ChargeFillPattern.THERMAL_EQUILIBRIUM -> {
-                val thermalPct = ((tempC - 22f) / 26f * 100f).coerceIn(0f, 100f)
-                GlyphMath.splitDual(topPct = effPct, bottomPct = thermalPct)
-            }
+
+            // 8. Minimal Frontier (Night): Ultra-subtle nightstand mode — only active frontier breathes (400 <-> 1600)
             ChargeFillPattern.MINIMAL_FRONTIER -> {
+                val wave = 0.5f - 0.5f * cos(2.0 * PI * (timeSec * 0.38)).toFloat()
+                val tipHw = (400f + 1200f * wave).roundToInt()
                 IntArray(6) { i ->
                     when {
-                        i == frontier -> GlyphMath.breathLevel((timeSec * 0.8f) % 1f, minLevel = 2, maxLevel = 5)
-                        i > frontier -> 1
+                        i == frontier -> tipHw
+                        i > frontier -> 180 // whisper-dim filled foundation
                         else -> 0
                     }
                 }
@@ -188,9 +304,21 @@ object GlyphPatterns {
         }
     }
 
+    /** Quantized 0..5 compatibility wrapper for legacy callers. */
+    fun chargeFillFrame(
+        pattern: ChargeFillPattern,
+        batteryPct: Float,
+        watts: Float,
+        tempC: Float,
+        timeSec: Float,
+        ceilingPct: Int = 100,
+        scaleMode: ChargeScaleMode = ChargeScaleMode.FULL_100,
+    ): IntArray = GlyphMath.hwToLevels(
+        chargeFillHwFrame(pattern, batteryPct, watts, tempC, timeSec, ceilingPct, scaleMode),
+    )
+
     /** Generates a finite, one-shot sequence for each of the 9 Charge Ceiling Finale patterns. */
     fun ceilingFinaleSequence(pattern: CeilingFinalePattern): List<GlyphStep> {
-        // 4000 full-bar bloom + heavy PRIMITIVE_THUD slam + exponential phosphor melt (4000 -> 1800 -> 700 -> 220 -> 0)
         fun fullBloomMelt(): List<GlyphStep> = listOf(
             GlyphStep(GlyphMath.full(5), 540, GlyphStep.Cue.FINALE_SLAM, meltTauMs = 0f),
             GlyphStep(GlyphMath.zero(), 440, GlyphStep.Cue.NONE, meltTauMs = 115f),
@@ -199,7 +327,6 @@ object GlyphPatterns {
 
         return when (pattern) {
             CeilingFinalePattern.ONE_TWO_THREE_FULL -> {
-                // Crisp ascending PRIMITIVE_TICK on each 1-2-3 twice, 180 ms dark tension pause, then heavy THUD slam + 4000 bloom
                 val sweep = listOf(
                     GlyphStep(intArrayOf(0, 0, 0, 0, 0, 5), 115, GlyphStep.Cue.ASCEND_1, meltTauMs = 60f),
                     GlyphStep(intArrayOf(0, 0, 0, 0, 5, 2), 115, GlyphStep.Cue.ASCEND_2, meltTauMs = 60f),
@@ -208,7 +335,7 @@ object GlyphPatterns {
                 sweep +
                     listOf(GlyphStep(GlyphMath.zero(), 110, meltTauMs = 45f)) +
                     sweep +
-                    listOf(GlyphStep(GlyphMath.zero(), 180, meltTauMs = 40f)) + // 180 ms dark tension pause
+                    listOf(GlyphStep(GlyphMath.zero(), 180, meltTauMs = 40f)) +
                     fullBloomMelt()
             }
             CeilingFinalePattern.CENTER_BLOOM -> listOf(
@@ -282,13 +409,12 @@ object GlyphPatterns {
     /** Generates a finite single-cycle sequence for each of the 9 Low Battery expressions. */
     fun lowBatterySequence(pattern: LowBatteryPattern): List<GlyphStep> = when (pattern) {
         LowBatteryPattern.ONE_TWO_TAP -> listOf(
-            // Taut PRIMITIVE_LOW_TICK on 1-2, 1-2, 220 ms dark pause, then sharp PRIMITIVE_THUD desk-knock on A6 = 4000
             GlyphStep(intArrayOf(0, 0, 0, 0, 0, 4), 115, GlyphStep.Cue.LOW_TICK, meltTauMs = 55f),
             GlyphStep(intArrayOf(0, 0, 0, 0, 4, 1), 115, GlyphStep.Cue.LOW_TICK, meltTauMs = 55f),
             GlyphStep(GlyphMath.zero(), 105, meltTauMs = 40f),
             GlyphStep(intArrayOf(0, 0, 0, 0, 0, 4), 115, GlyphStep.Cue.LOW_TICK, meltTauMs = 55f),
             GlyphStep(intArrayOf(0, 0, 0, 0, 4, 1), 115, GlyphStep.Cue.LOW_TICK, meltTauMs = 55f),
-            GlyphStep(GlyphMath.zero(), 220, meltTauMs = 40f), // 220 ms dark pause
+            GlyphStep(GlyphMath.zero(), 220, meltTauMs = 40f),
             GlyphStep(intArrayOf(0, 0, 0, 0, 0, 5), 210, GlyphStep.Cue.DESK_KNOCK, meltTauMs = 0f),
             GlyphStep(GlyphMath.zero(), 280, meltTauMs = 95f),
             GlyphStep(GlyphMath.zero(), 40, meltTauMs = 0f),
@@ -440,7 +566,6 @@ object GlyphPatterns {
         }
     }
 
-    /** Reverse Share 7.5 W cutoff finale when donor battery reaches the safety floor. */
     fun reverseShareCutoffSequence(): List<GlyphStep> = listOf(
         GlyphStep(intArrayOf(5, 0, 0, 5, 5, 5), 140, GlyphStep.Cue.LOW_TICK),
         GlyphStep(intArrayOf(5, 0, 0, 0, 4, 5), 130),
@@ -450,7 +575,6 @@ object GlyphPatterns {
         GlyphStep(GlyphMath.zero(), 40, meltTauMs = 0f),
     )
 
-    /** Clean completion sequence for Focus Pomodoro or Live Progress 100%. */
     fun completionBloomSequence(): List<GlyphStep> = listOf(
         GlyphStep(intArrayOf(0, 0, 5, 5, 0, 0), 130, GlyphStep.Cue.ASCEND_1),
         GlyphStep(intArrayOf(0, 5, 4, 4, 5, 0), 130, GlyphStep.Cue.ASCEND_2),
@@ -459,7 +583,6 @@ object GlyphPatterns {
         GlyphStep(GlyphMath.zero(), 40, meltTauMs = 0f),
     )
 
-    /** Converts a user-saved 6×16 Composer slot into a playable choreography anywhere in the app. */
     fun composerSlotToSteps(slot: ComposerSlot, soundCue: GlyphStep.Cue = GlyphStep.Cue.SLOT_SOUND): List<GlyphStep> {
         val stepMs = (60_000L / (slot.bpm.coerceIn(60, 240) * 2)).coerceAtLeast(65L)
         val lastNonEmpty = slot.steps.indexOfLast { col -> col.any { it > 0 } }.coerceAtLeast(0)

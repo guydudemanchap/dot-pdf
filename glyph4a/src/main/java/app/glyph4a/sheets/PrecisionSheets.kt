@@ -47,11 +47,10 @@ import app.glyph4a.hardware.GlyphHaptics
 import app.glyph4a.hardware.GlyphOwner
 import app.glyph4a.hardware.HapticCue
 import app.glyph4a.ui.ChoiceChipsRow
-import app.glyph4a.ui.EventTuningCard
+import app.glyph4a.ui.FineTuneCard
 import app.glyph4a.ui.GeistSans
 import app.glyph4a.ui.GlyphIcons
 import app.glyph4a.ui.GlyphTokens
-import app.glyph4a.ui.HardwareTwinHero
 import app.glyph4a.ui.MonoTelemetryStyle
 import app.glyph4a.ui.SectionLabel
 import app.glyph4a.ui.SheetHeader
@@ -78,8 +77,6 @@ private enum class PrecisionTab(val label: String) {
 
 @Composable
 fun LevelTunerSheet(
-    levels: IntArray,
-    hwLevels: IntArray,
     onRequestMicPermission: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -116,9 +113,7 @@ fun LevelTunerSheet(
                 tiltDeg = filtered
                 val res = GlyphMath.bipolar(filtered, maxAbs = 20f, deadband = 0.5f)
                 levelLocked = res.locked
-                if (res.locked && !wasLocked) {
-                    GlyphHaptics.play(HapticCue.LOCK)
-                }
+                if (res.locked && !wasLocked) GlyphHaptics.play(HapticCue.LOCK)
                 wasLocked = res.locked
                 val lbl = if (res.locked) "Level · LOCKED" else "Level · ${String.format(Locale.US, "%+.1f°", filtered)}"
                 GlyphEngine.pushLiveFrame(GlyphOwner.LEVEL_TUNER, res.levels, lbl)
@@ -193,22 +188,12 @@ fun LevelTunerSheet(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         SheetHeader(
             title = "Level & Tuner",
-            subtitle = "Bipolar signed meter (-15..+15) locking center bars A3+A4 at L5 within ±0.5° or ±2¢ with X-axis lock haptic.",
+            subtitle = "Bipolar meter (-15..+15) locking A3+A4 at L5 within ±0.5° or ±2¢ with X-axis lock haptic.",
             onBack = onBack,
-        )
-
-        HardwareTwinHero(
-            levels = levels,
-            hwLevels = hwLevels,
-            subtitle = if (tab == PrecisionTab.LEVEL) {
-                if (levelLocked) "Locked ±0.5° · A3+A4 L5" else String.format(Locale.US, "Tilt %+.1f°", tiltDeg)
-            } else {
-                "$detectedNote · ${String.format(Locale.US, "%+.0f¢", detectedCents)}"
-            },
         )
 
         ChoiceChipsRow(
@@ -234,10 +219,10 @@ fun LevelTunerSheet(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = if (levelLocked) "Dead-flat lock (A3 + A4 at L5)" else "Tilt toward center to lock A3 + A4",
+                    text = if (levelLocked) "Locked flat (A3 + A4 at L5)" else "Tilt toward center to lock A3 + A4",
                     color = GlyphTokens.Muted,
                     fontFamily = GeistSans,
-                    fontSize = 13.sp,
+                    fontSize = 12.5.sp,
                 )
                 Spacer(Modifier.height(14.dp))
                 SwissButton(
@@ -310,7 +295,7 @@ fun LevelTunerSheet(
                 )
             }
 
-            SectionLabel("Reference Tone Generator")
+            SectionLabel("Reference Tone")
             SwissCard {
                 ChoiceChipsRow(
                     items = GuitarString.entries,
@@ -328,18 +313,15 @@ fun LevelTunerSheet(
                     activeRed = refTonePlaying,
                     onClick = {
                         refTonePlaying = !refTonePlaying
-                        if (refTonePlaying) {
-                            GlyphAudio.startReferenceTone(refString.hz)
-                        } else {
-                            GlyphAudio.stopReferenceTone()
-                        }
+                        if (refTonePlaying) GlyphAudio.startReferenceTone(refString.hz)
+                        else GlyphAudio.stopReferenceTone()
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
 
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(28.dp))
     }
 }
 
@@ -353,8 +335,6 @@ private enum class BreathMode(val label: String, val inhale: Float, val holdIn: 
 @Composable
 fun FocusBreathSheet(
     config: GlyphConfig,
-    levels: IntArray,
-    hwLevels: IntArray,
     onBack: () -> Unit,
 ) {
     var breathMode by remember { mutableStateOf(BreathMode.BOX_4444) }
@@ -416,9 +396,7 @@ fun FocusBreathSheet(
         GlyphEngine.runExclusive(GlyphOwner.FOCUS, "Pomodoro · ${pomoMinutes}m") {
             while (coroutineContext.isActive && pomoRunning && pomoRemainingSec > 0) {
                 val pct = (pomoRemainingSec.toFloat() / totalSec) * 100f
-                val mm = pomoRemainingSec / 60
-                val ss = pomoRemainingSec % 60
-                val clock = String.format(Locale.US, "%02d:%02d", mm, ss)
+                val clock = String.format(Locale.US, "%02d:%02d", pomoRemainingSec / 60, pomoRemainingSec % 60)
                 GlyphEngine.pushLiveFrame(GlyphOwner.FOCUS, GlyphMath.linear30Clamped(pct), "Focus · $clock", eventCapPct = capPct)
                 delay(1000L)
                 pomoRemainingSec = (pomoRemainingSec - 1).coerceAtLeast(0)
@@ -444,18 +422,12 @@ fun FocusBreathSheet(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         SheetHeader(
             title = "Focus & Breath",
-            subtitle = "Zero-audio peripheral breath pacer and 30-step Pomodoro desk drain with customizable completion bloom.",
+            subtitle = "Zero-audio peripheral breath pacer and 30-step Pomodoro desk drain.",
             onBack = onBack,
-        )
-
-        HardwareTwinHero(
-            levels = levels,
-            hwLevels = hwLevels,
-            subtitle = if (breathRunning) breathCue else if (pomoRunning) String.format(Locale.US, "Focus %02d:%02d", pomoRemainingSec / 60, pomoRemainingSec % 60) else "Idle · Silent",
         )
 
         SectionLabel("Silent Breath Pacer")
@@ -487,7 +459,7 @@ fun FocusBreathSheet(
             ChoiceChipsRow(
                 items = listOf(15, 25, 45),
                 selected = pomoMinutes,
-                labelOf = { "${it} min" },
+                labelOf = { "$it min" },
                 onSelect = { m ->
                     pomoMinutes = m
                     if (!pomoRunning) pomoRemainingSec = m * 60
@@ -526,28 +498,22 @@ fun FocusBreathSheet(
                         pomoRemainingSec = pomoMinutes * 60
                         GlyphEngine.releaseIfOwner(GlyphOwner.FOCUS)
                     },
-                    modifier = Modifier.weight(0.7f),
+                    modifier = Modifier.weight(0.65f),
                 )
             }
         }
 
-        SectionLabel("Focus Complete Sound & Tuning")
-        EventTuningCard(
+        SoundPickerRow(
             slot = EventSlot.FOCUS_COMPLETE,
-            config = config,
-            liveTestLabel = "Test Focus Complete",
-            onLiveTest = {
-                GlyphEngine.playEventSequence(
-                    owner = GlyphOwner.FOCUS,
-                    label = "Focus Complete",
-                    steps = GlyphPatterns.completionBloomSequence(),
-                    slot = EventSlot.FOCUS_COMPLETE,
-                    force = true,
-                )
-            },
+            sound = config.soundFor(EventSlot.FOCUS_COMPLETE),
         )
 
-        Spacer(Modifier.height(24.dp))
+        FineTuneCard(
+            slot = EventSlot.FOCUS_COMPLETE,
+            config = config,
+        )
+
+        Spacer(Modifier.height(28.dp))
     }
 }
 
@@ -556,8 +522,6 @@ fun FocusBreathSheet(
 @Composable
 fun MetronomeDbSheet(
     config: GlyphConfig,
-    levels: IntArray,
-    hwLevels: IntArray,
     onRequestMicPermission: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -669,22 +633,12 @@ fun MetronomeDbSheet(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         SheetHeader(
-            title = "Metronome & Decibel Guard",
-            subtitle = "Downbeat A1 (L5) vs off-beat A6 (L4) visual metronome, plus a room noise guard that stays dark below threshold.",
+            title = "Metronome & dB Guard",
+            subtitle = "Downbeat A1 (L5) vs off-beat A6 (L4) metronome, plus a room noise guard dark below threshold.",
             onBack = onBack,
-        )
-
-        HardwareTwinHero(
-            levels = levels,
-            hwLevels = hwLevels,
-            subtitle = when {
-                metroRunning -> "Beat $currentBeat/${config.metronomeBeats} · ${config.metronomeBpm} BPM"
-                dbRunning -> "${liveDb.roundToInt()} dB · Guard ≥ ${config.dbGuardThreshold} dB"
-                else -> "${config.metronomeBpm} BPM · Guard ${config.dbGuardThreshold} dB"
-            },
         )
 
         SectionLabel("Visual Metronome")
@@ -710,8 +664,6 @@ fun MetronomeDbSheet(
                 checked = config.metronomeClick,
                 onCheckedChange = { c -> GlyphPrefs.update { it.copy(metronomeClick = c) } },
             )
-            Spacer(Modifier.height(10.dp))
-            SoundPickerRow(slot = EventSlot.METRONOME, sound = config.soundFor(EventSlot.METRONOME))
             Spacer(Modifier.height(14.dp))
             SwissButton(
                 text = if (metroRunning) "Stop Metronome" else "Start Metronome",
@@ -722,6 +674,11 @@ fun MetronomeDbSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+
+        SoundPickerRow(
+            slot = EventSlot.METRONOME,
+            sound = config.soundFor(EventSlot.METRONOME),
+        )
 
         SectionLabel("Decibel Guard")
         SwissCard {
@@ -758,6 +715,6 @@ fun MetronomeDbSheet(
             )
         }
 
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(28.dp))
     }
 }

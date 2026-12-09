@@ -30,7 +30,6 @@ import app.glyph4a.core.GlyphMath
 import app.glyph4a.core.GlyphPatterns
 import app.glyph4a.core.GlyphStep
 import app.glyph4a.core.LowBatteryPattern
-import app.glyph4a.data.ChargeScaleMode
 import app.glyph4a.data.EventSlot
 import app.glyph4a.data.GlyphConfig
 import app.glyph4a.data.GlyphPrefs
@@ -38,15 +37,15 @@ import app.glyph4a.hardware.GlyphEngine
 import app.glyph4a.hardware.GlyphOwner
 import app.glyph4a.service.GlyphMonitorService
 import app.glyph4a.ui.ChoiceChipsRow
-import app.glyph4a.ui.EventTuningCard
+import app.glyph4a.ui.FineTuneCard
 import app.glyph4a.ui.GeistSans
 import app.glyph4a.ui.GlyphIcons
 import app.glyph4a.ui.GlyphTokens
-import app.glyph4a.ui.HardwareTwinHero
 import app.glyph4a.ui.MonoTelemetryStyle
 import app.glyph4a.ui.PatternRadioList
 import app.glyph4a.ui.SectionLabel
 import app.glyph4a.ui.SheetHeader
+import app.glyph4a.ui.SoundPickerRow
 import app.glyph4a.ui.SwissButton
 import app.glyph4a.ui.SwissCard
 import app.glyph4a.ui.SwissSliderRow
@@ -62,40 +61,38 @@ import kotlin.math.roundToInt
 @Composable
 fun ChargeCeilingSheet(
     config: GlyphConfig,
-    levels: IntArray,
-    hwLevels: IntArray,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
     val battery by GlyphMonitorService.telemetry.collectAsState()
+    var simPct by remember { mutableIntStateOf(battery.pct.coerceIn(15, 95)) }
 
     DisposableEffect(Unit) {
         GlyphMonitorService.refreshSnapshot(context)
         onDispose { GlyphEngine.releaseIfOwner(GlyphOwner.PREVIEW) }
     }
 
-    fun previewFill(pattern: ChargeFillPattern) {
-        // Passive charging climb preview is 100% SILENT and stops automatically after one sweep.
+    fun previewKineticModulator(pattern: ChargeFillPattern) {
+        // 30 fps 12-bit kinetic charging preview — strictly 100% SILENT
         val capPct = config.tuningFor(EventSlot.CEILING_FINALE).brightnessCapPct
-        GlyphEngine.runExclusive(GlyphOwner.PREVIEW, "Preview · ${pattern.label}") {
+        GlyphEngine.runExclusive(GlyphOwner.PREVIEW, "${pattern.label} · ${simPct}%") {
             val start = SystemClock.elapsedRealtime()
-            val durationMs = 2400L
+            val durationMs = 3600L
             while (coroutineContext.isActive) {
                 val elapsed = SystemClock.elapsedRealtime() - start
                 if (elapsed >= durationMs) break
                 val t = elapsed / 1000f
-                val pct = 12f + (elapsed.toFloat() / durationMs) * (config.chargeCeilingPct - 12f)
-                val frame = GlyphPatterns.chargeFillFrame(
+                val hw = GlyphPatterns.chargeFillHwFrame(
                     pattern = pattern,
-                    batteryPct = pct,
-                    watts = 32f,
+                    batteryPct = simPct.toFloat(),
+                    watts = 36f,
                     tempC = 34f,
                     timeSec = t,
                     ceilingPct = config.chargeCeilingPct,
                     scaleMode = config.chargeScaleMode,
                 )
-                GlyphEngine.pushLiveFrame(GlyphOwner.PREVIEW, frame, "Preview · ${pattern.label}", eventCapPct = capPct)
-                delay(55L)
+                GlyphEngine.pushLiveHwFrame(GlyphOwner.PREVIEW, hw, "${pattern.label} · ${simPct}%", eventCapPct = capPct)
+                delay(33L)
             }
         }
     }
@@ -121,24 +118,19 @@ fun ChargeCeilingSheet(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         SheetHeader(
-            title = "Charge & Ceiling Finale",
-            subtitle = "Silent charging climb on A1–A6 with tri-sensory 12-bit bloom when Phone (4a) hits your ceiling.",
+            title = "Charge & Ceiling",
+            subtitle = "Silent 30 fps 12-bit charging modulators with a tri-sensory finale at your ceiling.",
             onBack = onBack,
         )
 
-        HardwareTwinHero(
-            levels = levels,
-            hwLevels = hwLevels,
-            subtitle = "Battery ${battery.pct}% · Ceiling ${config.chargeCeilingPct}% · ${config.chargeScaleMode.label}",
-        )
-
+        // 1. Primary Enable, Ceiling & Live Preview Level
         SwissCard {
             SwissSwitchRow(
                 title = "Charge & Ceiling monitor",
-                subtitle = "Runs silently while plugged in; fires ceiling finale once and goes idle.",
+                subtitle = "Battery ${battery.pct}% · Silent while charging",
                 checked = config.chargeEnabled,
                 onCheckedChange = { enabled ->
                     GlyphPrefs.update { it.copy(chargeEnabled = enabled) }
@@ -146,7 +138,7 @@ fun ChargeCeilingSheet(
                 },
             )
             Spacer(Modifier.height(14.dp))
-            Text(text = "Charge ceiling", color = GlyphTokens.Muted, fontFamily = GeistSans, fontSize = 12.sp)
+            Text(text = "Charge ceiling", color = GlyphTokens.Muted, fontFamily = GeistSans, fontSize = 12.5.sp)
             Spacer(Modifier.height(8.dp))
             ChoiceChipsRow(
                 items = listOf(80, 85, 90, 95, 100),
@@ -155,39 +147,32 @@ fun ChargeCeilingSheet(
                 onSelect = { pct -> GlyphPrefs.update { it.copy(chargeCeilingPct = pct) } },
             )
             Spacer(Modifier.height(14.dp))
-            Text(
-                text = if (config.chargeScaleMode == ChargeScaleMode.CEILING_EXACT) {
-                    "Scale: 0% → ${config.chargeCeilingPct}% (${String.format(Locale.US, "%.1f%%/bar", config.chargeCeilingPct / 6f)})"
-                } else {
-                    "Scale: 0–100% clamped (1% lights A6=L1; only 100% locks A1=L5)"
-                },
-                color = GlyphTokens.Muted,
-                fontFamily = GeistSans,
-                fontSize = 12.sp,
-            )
-            Spacer(Modifier.height(8.dp))
-            ChoiceChipsRow(
-                items = ChargeScaleMode.entries,
-                selected = config.chargeScaleMode,
-                labelOf = { it.label },
-                onSelect = { m -> GlyphPrefs.update { it.copy(chargeScaleMode = m) } },
+            SwissSliderRow(
+                label = "Preview battery level",
+                valueText = "$simPct%",
+                value = simPct.toFloat(),
+                valueRange = 5f..100f,
+                onValueChange = { v -> simPct = v.roundToInt() },
             )
         }
 
-        SectionLabel("10 Charge Fill Patterns (Silent)")
+        // 2. Primary Kinetic Charging Modulators (8 alive 12-bit modulators)
+        SectionLabel("Kinetic Charging Modulators")
         SwissCard {
             PatternRadioList(
                 items = ChargeFillPattern.entries,
                 selected = config.chargeFillPattern,
                 labelOf = { it.label },
+                captionOf = { it.caption },
                 onSelectAndPreview = { pattern ->
                     GlyphPrefs.update { it.copy(chargeFillPattern = pattern) }
-                    previewFill(pattern)
+                    previewKineticModulator(pattern)
                 },
             )
         }
 
-        SectionLabel("Ceiling Finale · 9 Patterns")
+        // 3. Ceiling Finale Pattern + Primary Sound Row + Test Button
+        SectionLabel("Ceiling Finale")
         SwissCard {
             PatternRadioList(
                 items = CeilingFinalePattern.entries,
@@ -199,18 +184,30 @@ fun ChargeCeilingSheet(
                     triggerFinale(pattern, ignoreCustom = true)
                 },
             )
+            Spacer(Modifier.height(14.dp))
+            SwissButton(
+                text = "Test Ceiling Finale",
+                icon = GlyphIcons.Play,
+                primaryWhite = true,
+                onClick = { triggerFinale() },
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
 
-        SectionLabel("Finale Sound, Speed & Haptics")
-        EventTuningCard(
+        SoundPickerRow(
+            slot = EventSlot.CEILING_FINALE,
+            sound = config.soundFor(EventSlot.CEILING_FINALE),
+        )
+
+        // 4. Collapsible Fine-Tune (collapsed by default)
+        FineTuneCard(
             slot = EventSlot.CEILING_FINALE,
             config = config,
             allowCustomComposerPattern = true,
-            liveTestLabel = "Test Ceiling Finale Now",
-            onLiveTest = { triggerFinale() },
+            showChargeScaleMode = true,
         )
 
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(28.dp))
     }
 }
 
@@ -219,8 +216,6 @@ fun ChargeCeilingSheet(
 @Composable
 fun LowBatterySheet(
     config: GlyphConfig,
-    levels: IntArray,
-    hwLevels: IntArray,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -252,24 +247,19 @@ fun LowBatterySheet(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         SheetHeader(
             title = "Low Battery",
-            subtitle = "Crisp bottom-zone warning anchored on A5–A6 with X-axis desk-knock haptics and studio sound.",
+            subtitle = "Crisp bottom-zone A5–A6 warning with descending cues and X-axis desk-knock haptics.",
             onBack = onBack,
         )
 
-        HardwareTwinHero(
-            levels = levels,
-            hwLevels = hwLevels,
-            subtitle = "Current ${battery.pct}% · Alert ≤ ${config.lowBatteryThresholdPct}% · ${config.lowBatteryCooldown.label}",
-        )
-
+        // 1. Primary Enable & Threshold
         SwissCard {
             SwissSwitchRow(
-                title = "Low Battery expression",
-                subtitle = "Triggers below threshold; repeat interval configurable in Settings.",
+                title = "Low Battery alert",
+                subtitle = "Current ${battery.pct}% · Cooldown: ${config.lowBatteryCooldown.label}",
                 checked = config.lowBatteryEnabled,
                 onCheckedChange = { enabled ->
                     GlyphPrefs.update { it.copy(lowBatteryEnabled = enabled) }
@@ -277,7 +267,7 @@ fun LowBatterySheet(
                 },
             )
             Spacer(Modifier.height(14.dp))
-            Text(text = "Alert threshold", color = GlyphTokens.Muted, fontFamily = GeistSans, fontSize = 12.sp)
+            Text(text = "Alert threshold", color = GlyphTokens.Muted, fontFamily = GeistSans, fontSize = 12.5.sp)
             Spacer(Modifier.height(8.dp))
             ChoiceChipsRow(
                 items = listOf(20, 15, 10),
@@ -287,7 +277,8 @@ fun LowBatterySheet(
             )
         }
 
-        SectionLabel("9 Expression Patterns")
+        // 2. Pattern Selector
+        SectionLabel("Expression")
         SwissCard {
             PatternRadioList(
                 items = LowBatteryPattern.entries,
@@ -299,18 +290,30 @@ fun LowBatterySheet(
                     previewLow(pattern, ignoreCustom = true)
                 },
             )
+            Spacer(Modifier.height(14.dp))
+            SwissButton(
+                text = "Preview Low Battery",
+                icon = GlyphIcons.Play,
+                primaryWhite = true,
+                onClick = { previewLow() },
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
 
-        SectionLabel("Alert Sound, Speed & Haptics")
-        EventTuningCard(
+        // 3. Primary Sound Row
+        SoundPickerRow(
+            slot = EventSlot.LOW_BATTERY,
+            sound = config.soundFor(EventSlot.LOW_BATTERY),
+        )
+
+        // 4. Collapsible Fine-Tune
+        FineTuneCard(
             slot = EventSlot.LOW_BATTERY,
             config = config,
             allowCustomComposerPattern = true,
-            liveTestLabel = "Preview Low Battery",
-            onLiveTest = { previewLow() },
         )
 
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(28.dp))
     }
 }
 
@@ -319,8 +322,6 @@ fun LowBatterySheet(
 @Composable
 fun ReverseShareSheet(
     config: GlyphConfig,
-    levels: IntArray,
-    hwLevels: IntArray,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -341,7 +342,7 @@ fun ReverseShareSheet(
     fun startSim() {
         simActive = true
         val capPct = config.tuningFor(EventSlot.REVERSE_FLOOR).brightnessCapPct
-        GlyphEngine.runExclusive(GlyphOwner.REVERSE_SHARE, "Reverse Sim · ${String.format(Locale.US, "%.1fW", simWatts)}") {
+        GlyphEngine.runExclusive(GlyphOwner.REVERSE_SHARE, "Reverse · ${String.format(Locale.US, "%.1fW", simWatts)}") {
             val start = SystemClock.elapsedRealtime()
             while (coroutineContext.isActive && simActive) {
                 val sec = (SystemClock.elapsedRealtime() - start) / 1000f
@@ -357,7 +358,7 @@ fun ReverseShareSheet(
                     "Reverse · ${simDonorPct}% / ${String.format(Locale.US, "%.1fW", simWatts)}",
                     eventCapPct = capPct,
                 )
-                delay(65L)
+                delay(55L)
             }
         }
     }
@@ -382,24 +383,19 @@ fun ReverseShareSheet(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         SheetHeader(
             title = "Reverse Share (7.5 W)",
-            subtitle = "Eyes-free USB-C OTG power-share telemetry for Phone (4a)’s 5,400 mAh battery. A1–A3 tracks donor reserve; A4–A6 streams live outgoing wattage downward toward USB-C.",
+            subtitle = "A1–A3 tracks donor reserve; A4–A6 streams outgoing USB-C OTG wattage with safety-floor cutoff.",
             onBack = onBack,
         )
 
-        HardwareTwinHero(
-            levels = levels,
-            hwLevels = hwLevels,
-            subtitle = "A1–A3 Reserve · A4–A6 ${String.format(Locale.US, "%.1f W", if (simActive) simWatts else battery.outgoingWatts)} out",
-        )
-
+        // 1. Primary Enable & Donor Safety Floor
         SwissCard {
             SwissSwitchRow(
                 title = "Auto Reverse Share monitor",
-                subtitle = "Activates automatically on reverse USB-C draw (>0.35 W) and fires cutoff cue at your safety floor.",
+                subtitle = "Triggers automatically on reverse USB-C draw (>0.35 W).",
                 checked = config.reverseShareEnabled,
                 onCheckedChange = { enabled ->
                     GlyphPrefs.update { it.copy(reverseShareEnabled = enabled) }
@@ -407,7 +403,7 @@ fun ReverseShareSheet(
                 },
             )
             Spacer(Modifier.height(14.dp))
-            Text(text = "Donor safety floor", color = GlyphTokens.Muted, fontFamily = GeistSans, fontSize = 12.sp)
+            Text(text = "Donor safety floor", color = GlyphTokens.Muted, fontFamily = GeistSans, fontSize = 12.5.sp)
             Spacer(Modifier.height(8.dp))
             ChoiceChipsRow(
                 items = listOf(20, 30, 40, 50),
@@ -426,43 +422,58 @@ fun ReverseShareSheet(
             }
         }
 
-        SectionLabel("7.5 W USB-C Interactive Simulator")
+        // 2. Interactive 7.5 W Simulator
+        SectionLabel("7.5 W Simulator")
         SwissCard {
             SwissSliderRow(
-                label = "Simulated Donor Reserve",
+                label = "Donor Reserve",
                 valueText = "$simDonorPct%",
                 value = simDonorPct.toFloat(),
                 valueRange = 10f..100f,
                 onValueChange = { simDonorPct = it.roundToInt() },
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
             SwissSliderRow(
-                label = "Outgoing OTG Power",
+                label = "Outgoing Power",
                 valueText = String.format(Locale.US, "%.1f W / 7.5 W", simWatts),
                 value = simWatts,
                 valueRange = 0f..7.5f,
                 onValueChange = { simWatts = (it * 10f).roundToInt() / 10f },
             )
             Spacer(Modifier.height(14.dp))
-            SwissButton(
-                text = if (simActive) "Stop Preview" else "Live 7.5 W Preview",
-                icon = if (simActive) GlyphIcons.Stop else GlyphIcons.Play,
-                activeRed = simActive,
-                primaryWhite = !simActive,
-                onClick = { if (simActive) stopSim() else startSim() },
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-            )
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                SwissButton(
+                    text = if (simActive) "Stop" else "Preview",
+                    icon = if (simActive) GlyphIcons.Stop else GlyphIcons.Play,
+                    activeRed = simActive,
+                    primaryWhite = !simActive,
+                    onClick = { if (simActive) stopSim() else startSim() },
+                    modifier = Modifier.weight(1f),
+                )
+                SwissButton(
+                    text = "Test Cutoff",
+                    onClick = { triggerCutoffTest() },
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
 
-        SectionLabel("Safety Floor Cutoff Sound & Tuning")
-        EventTuningCard(
+        // 3. Primary Sound Row
+        SoundPickerRow(
             slot = EventSlot.REVERSE_FLOOR,
-            config = config,
-            liveTestLabel = "Test Floor Cutoff",
-            onLiveTest = { triggerCutoffTest() },
+            sound = config.soundFor(EventSlot.REVERSE_FLOOR),
         )
 
-        Spacer(Modifier.height(24.dp))
+        // 4. Collapsible Fine-Tune
+        FineTuneCard(
+            slot = EventSlot.REVERSE_FLOOR,
+            config = config,
+        )
+
+        Spacer(Modifier.height(28.dp))
     }
 }
 
