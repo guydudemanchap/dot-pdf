@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Phone (4a) 6-zone vertical Glyph Bar (A1 top .. A6 bottom), centered at x = 54, strictly within 66x66dp safe zone -->
+
+    <!-- A1 (top) — unlit/dim charcoal -->
+    <path
+        android:fillColor="#2A2A30"
+        android:pathData="M45.7,29.8H62.3A2.7,2.7 0 0,1 62.3,35.2H45.7A2.7,2.7 0 0,1 45.7,29.8Z" />
+
+    <!-- A2 — unlit/dim charcoal -->
+    <path
+        android:fillColor="#2A2A30"
+        android:pathData="M45.7,38.4H62.3A2.7,2.7 0 0,1 62.3,43.8H45.7A2.7,2.7 0 0,1 45.7,38.4Z" />
+
+    <!-- A3 — stepped mid-level light neutral gray -->
+    <path
+        android:fillColor="#9A9AA2"
+        android:pathData="M45.7,47.0H62.3A2.7,2.7 0 0,1 62.3,52.4H45.7A2.7,2.7 0 0,1 45.7,47.0Z" />
+
+    <!-- A4 — active pure white -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M45.7,55.6H62.3A2.7,2.7 0 0,1 62.3,61.0H45.7A2.7,2.7 0 0,1 45.7,55.6Z" />
+
+    <!-- A5 — active pure white -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M45.7,64.2H62.3A2.7,2.7 0 0,1 62.3,69.6H45.7A2.7,2.7 0 0,1 45.7,64.2Z" />
+
+    <!-- A6 (bottom) — active pure white -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M45.7,72.8H62.3A2.7,2.7 0 0,1 62.3,78.2H45.7A2.7,2.7 0 0,1 45.7,72.8Z" />
+
+    <!-- Surgical Nothing Red (#D71921) hardware recording indicator dot (r = 3.5dp) beside A1 -->
+    <path
+        android:fillColor="#D71921"
+        android:pathData="M72.5,29.0A3.5,3.5 0 1,1 72.5,36.0A3.5,3.5 0 1,1 72.5,29.0Z" />
+</vector>
