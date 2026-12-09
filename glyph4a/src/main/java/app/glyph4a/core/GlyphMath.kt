@@ -1,5 +1,6 @@
 package app.glyph4a.core
 
+import app.glyph4a.data.ChargeScaleMode
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
@@ -7,13 +8,17 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Shared 6-zone × 6-level (`L ∈ {0..5}^6`, 46,656 discrete states) mathematical engine for
- * Nothing Phone (4a) (`DEVICE_25111`, indices `0 = A1` top .. `5 = A6` bottom).
+ * Shared 6-zone × 6-level (`L ∈ {0..5}^6`, 46,656 discrete states) + 12-bit (`0..4000`)
+ * mathematical engine for Nothing Phone (4a) (`DEVICE_25111`, indices `0 = A1` top .. `5 = A6` bottom).
  */
 object GlyphMath {
     const val ZONES = 6
     const val MAX_LEVEL = 5
+    const val MAX_HW_LIGHT = 4000
     const val TOTAL_STATES = 46_656 // 6^6
+
+    /** Perceptually gamma-calibrated 12-bit hardware luminance LUT (0..4000). */
+    val LEVEL_TO_HW_LIGHT = intArrayOf(0, 280, 760, 1500, 2600, 4000)
 
     fun zero(): IntArray = IntArray(ZONES)
 
@@ -24,6 +29,46 @@ object GlyphMath {
 
     fun clampLevels(raw: IntArray): IntArray =
         IntArray(ZONES) { i -> (raw.getOrNull(i) ?: 0).coerceIn(0, MAX_LEVEL) }
+
+    fun levelsToHw(levels: IntArray, maxHwCap: Int = MAX_HW_LIGHT): IntArray {
+        val cap = maxHwCap.coerceIn(0, MAX_HW_LIGHT)
+        val scale = cap / MAX_HW_LIGHT.toFloat()
+        return IntArray(ZONES) { i ->
+            val lv = (levels.getOrNull(i) ?: 0).coerceIn(0, MAX_LEVEL)
+            if (lv == 0) 0 else (LEVEL_TO_HW_LIGHT[lv] * scale).roundToInt().coerceIn(if (cap > 0) 80 else 0, cap)
+        }
+    }
+
+    fun hwToLevels(hw: IntArray): IntArray = IntArray(ZONES) { i ->
+        val v = (hw.getOrNull(i) ?: 0).coerceIn(0, MAX_HW_LIGHT)
+        when {
+            v <= 40 -> 0
+            v < 520 -> 1
+            v < 1130 -> 2
+            v < 2050 -> 3
+            v < 3300 -> 4
+            else -> 5
+        }
+    }
+
+    /** 15 ms crisp snap attack interpolation in native 12-bit hardware space (0..4000). */
+    fun snapAttack12Bit(startHw: Int, targetHw: Int, dtMs: Long, attackMs: Float = 15f): Int {
+        if (targetHw <= startHw || attackMs <= 1f || dtMs >= attackMs) return targetHw.coerceIn(0, MAX_HW_LIGHT)
+        val u = (dtMs / attackMs).coerceIn(0f, 1f)
+        // Fast ease-out quadratic snap
+        val eased = 1f - (1f - u) * (1f - u)
+        return (startHw + (targetHw - startHw) * eased).roundToInt().coerceIn(0, MAX_HW_LIGHT)
+    }
+
+    /**
+     * Exponential phosphor melt decay in native 12-bit hardware space (`4000 → 1800 → 700 → 220 → 0`).
+     */
+    fun phosphorMelt12Bit(startHw: Int, targetHw: Int, dtMs: Long, tauMs: Float = 82f): Int {
+        if (startHw <= targetHw || dtMs <= 0L) return startHw.coerceIn(0, MAX_HW_LIGHT)
+        val decay = exp((-dtMs.toDouble() / tauMs.coerceAtLeast(10f)))
+        val v = targetHw + (startHw - targetHw) * decay
+        return if (v - targetHw < 35.0) targetHw.coerceIn(0, MAX_HW_LIGHT) else v.roundToInt().coerceIn(0, MAX_HW_LIGHT)
+    }
 
     /** Unique base-6 state identifier in [0, 46655]. */
     fun stateCode(levels: IntArray): Int {
@@ -47,13 +92,47 @@ object GlyphMath {
     /**
      * Primitive 1 — 30-Step Linear (`3.33%/step`):
      * `S = round(pct / 100 * 30)`
-     * Bottom-up (`topDown = false`): `L[5 - k] = clamp(S - 5 * k, 0, 5)` for `k in 0..5`.
-     * Top-down (`topDown = true`):   `L[k]     = clamp(S - 5 * k, 0, 5)` for `k in 0..5`.
      */
     fun linear30(pct: Float, topDown: Boolean = false): IntArray {
         val s = ((pct.coerceIn(0f, 100f) / 100f) * 30f).roundToInt().coerceIn(0, 30)
         return linear30Steps(s, topDown)
     }
+
+    /**
+     * Clamped `0–100%` Charge Meter Scale:
+     * - `0%` → all off (`S = 0`)
+     * - `1%`..`99%` → clamped to `1..29` so `1%` always lights `A6 = L1` and ONLY `100%` locks `A1 = L5` (`S = 30`).
+     */
+    fun linear30Clamped(pct: Float, topDown: Boolean = false): IntArray {
+        val p = pct.coerceIn(0f, 100f)
+        val s = when {
+            p <= 0f -> 0
+            p >= 100f -> 30
+            else -> ((p / 100f) * 30f).roundToInt().coerceIn(1, 29)
+        }
+        return linear30Steps(s, topDown)
+    }
+
+    /**
+     * Exact `0% → Ceiling` Charge Scale:
+     * Maps `[0, ceilingPct]` linearly across all 30 stages (e.g., at `90%` ceiling: `15%/bar`, `3%/stage`).
+     */
+    fun linear30Ceiling(pct: Float, ceilingPct: Int, topDown: Boolean = false): IntArray {
+        val ceil = ceilingPct.coerceIn(10, 100).toFloat()
+        val p = pct.coerceIn(0f, ceil)
+        val s = when {
+            p <= 0f -> 0
+            p >= ceil -> 30
+            else -> ((p / ceil) * 30f).roundToInt().coerceIn(1, 29)
+        }
+        return linear30Steps(s, topDown)
+    }
+
+    fun chargeScaledLevels(pct: Float, ceilingPct: Int, mode: ChargeScaleMode, topDown: Boolean = false): IntArray =
+        when (mode) {
+            ChargeScaleMode.FULL_100 -> linear30Clamped(pct, topDown)
+            ChargeScaleMode.CEILING_EXACT -> linear30Ceiling(pct, ceilingPct, topDown)
+        }
 
     fun linear30Steps(steps: Int, topDown: Boolean = false): IntArray {
         val s = steps.coerceIn(0, 30)
@@ -110,8 +189,6 @@ object GlyphMath {
     /**
      * Primitive 3 — Split-Bar Dual Channel:
      * `A1–A3` (15 steps) + `A4–A6` (15 steps) independent gauges.
-     * By default both halves climb bottom-up within their 3-bar zone (`A3→A1` and `A6→A4`);
-     * set [bottomDownward] = true for downward flow (`A4→A6`, e.g., Reverse Share 7.5 W to USB-C).
      */
     fun splitDual(
         topPct: Float,
@@ -130,7 +207,7 @@ object GlyphMath {
     }
 
     /**
-     * Primitive 4 — Phosphor Exponential Decay:
+     * Primitive 4 — Phosphor Exponential Decay (`0..5`):
      * `L_i(t) = round(peak * exp(-alpha * dt))` clamped to `0..5`.
      */
     fun phosphorDecay(dtSec: Float, alpha: Float = 3.2f, peak: Int = MAX_LEVEL): Int {
@@ -172,8 +249,7 @@ object GlyphMath {
     /**
      * Autonomous Innovation Tool Math — Reverse Share (7.5 W OTG Power-Share):
      * - Upper half `A1–A3` (15 steps): Donor battery reserve above [floorPct].
-     * - Lower half `A4–A6` (15 steps): Live outgoing watts (`0..7.5 W`) flowing downward toward
-     *   the USB-C port (`A4 -> A5 -> A6`), overlaid with a phosphor transfer pulse scaled by watts.
+     * - Lower half `A4–A6` (15 steps): Live outgoing watts (`0..7.5 W`) flowing downward toward USB-C.
      */
     fun reverseShareFrame(
         batteryPct: Int,
@@ -186,10 +262,9 @@ object GlyphMath {
         val wattPct = ((outgoingWatts / 7.5f) * 100f).coerceIn(0f, 100f)
         val out = splitDual(topPct = reservePct, bottomPct = wattPct, bottomDownward = true)
 
-        // Superimpose downward phosphor transfer comet across A4 -> A5 -> A6 while sharing power
         if (outgoingWatts > 0.25f) {
             val cadenceHz = (0.85f + (outgoingWatts / 7.5f) * 1.85f).coerceIn(0.85f, 2.7f)
-            val pos = (timeSec * cadenceHz) % 1f // 0..1 downward across indices 3, 4, 5
+            val pos = (timeSec * cadenceHz) % 1f
             val head = 3f + pos * 2.6f
             for (idx in 3..5) {
                 val lag = head - idx
@@ -202,7 +277,6 @@ object GlyphMath {
         return out
     }
 
-    /** Smooth sine shimmer helper for organic patterns. */
     fun shimmer(timeSec: Float, offset: Float, minL: Int, maxL: Int): Int {
         val w = (0.5 + 0.5 * sin(2.0 * PI * (timeSec + offset))).toFloat()
         return (minL + (maxL - minL) * w).roundToInt().coerceIn(0, MAX_LEVEL)

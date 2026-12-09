@@ -30,7 +30,10 @@ import app.glyph4a.MainActivity
 import app.glyph4a.R
 import app.glyph4a.core.GlyphMath
 import app.glyph4a.core.GlyphPatterns
+import app.glyph4a.core.GlyphStep
+import app.glyph4a.data.EventSlot
 import app.glyph4a.data.GlyphPrefs
+import app.glyph4a.data.LowCooldown
 import app.glyph4a.hardware.GlyphAudio
 import app.glyph4a.hardware.GlyphEngine
 import app.glyph4a.hardware.GlyphHaptics
@@ -42,6 +45,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -55,11 +59,11 @@ data class BatteryTelemetry(
 
 /**
  * Foreground hardware service driving background Phone (4a) Glyph Bar mirrors:
- *  - Charge & Ceiling Finale (silent climb, one-shot finale at ceiling, then Idle · Silent)
- *  - Low Battery one-shot expression
+ *  - Charge & Ceiling Finale (silent climb with 0–100% clamped or 0%→Ceiling exact scale, one-shot finale, then Idle · Silent)
+ *  - Low Battery expression with configurable repeat cooldown (Once / 5m / 15m) & custom Composer slots
  *  - Reverse Share (7.5 W USB-C OTG donor monitor + safety floor cutoff)
  *  - Volume Mirror (exact 2 levels/click, optional 14 ms tick, ZERO end-chime at 0% or 100%)
- *  - Face-Down Shake Peek
+ *  - Face-Down Shake Peek (built-in or saved custom Composer slot)
  */
 class GlyphMonitorService : LifecycleService() {
 
@@ -70,6 +74,7 @@ class GlyphMonitorService : LifecycleService() {
     private var lastVolume = -1
     private var ceilingFired = false
     private var lowBatteryFired = false
+    private var lastLowAlertMs = 0L
     private var reverseCutoffFired = false
     private var lastShakeMs = 0L
 
@@ -105,8 +110,19 @@ class GlyphMonitorService : LifecycleService() {
             if (mag > threshold && now - lastShakeMs > cfg.shakeHoldMs + 1200L) {
                 lastShakeMs = now
                 val b = telemetry.value
-                val seq = GlyphPatterns.shakePeekSequence(cfg.shakePeekStyle, b.pct, b.tempC, cfg.shakeHoldMs)
-                GlyphEngine.playSequence(GlyphOwner.SHAKE_PEEK, "Shake Peek · ${b.pct}%", seq, force = false)
+                val custom = cfg.savedCustomSlotFor(EventSlot.SHAKE_PEEK)
+                val seq = if (custom != null) {
+                    GlyphPatterns.composerSlotToSteps(custom, GlyphStep.Cue.SHAKE_PEEK)
+                } else {
+                    GlyphPatterns.shakePeekSequence(cfg.shakePeekStyle, b.pct, b.tempC, cfg.shakeHoldMs)
+                }
+                GlyphEngine.playEventSequence(
+                    owner = GlyphOwner.SHAKE_PEEK,
+                    label = "Shake Peek · ${b.pct}%",
+                    steps = seq,
+                    slot = EventSlot.SHAKE_PEEK,
+                    force = false,
+                )
             }
         }
 
@@ -197,18 +213,24 @@ class GlyphMonitorService : LifecycleService() {
         )
 
         val cfg = GlyphPrefs.config.value
+        val now = SystemClock.elapsedRealtime()
 
-        // 1. Charge Ceiling one-shot finale
+        // 1. Charge Ceiling one-shot finale (built-in or saved custom Composer slot)
         if (cfg.chargeEnabled && charging) {
             if (pct >= cfg.chargeCeilingPct && !ceilingFired) {
                 ceilingFired = true
                 chargeLoopJob?.cancel()
-                val seq = GlyphPatterns.ceilingFinaleSequence(cfg.ceilingFinalePattern)
-                GlyphEngine.playSequence(
+                val custom = cfg.savedCustomSlotFor(EventSlot.CEILING_FINALE)
+                val seq = if (custom != null) {
+                    GlyphPatterns.composerSlotToSteps(custom, GlyphStep.Cue.FINALE_SLAM)
+                } else {
+                    GlyphPatterns.ceilingFinaleSequence(cfg.ceilingFinalePattern)
+                }
+                GlyphEngine.playEventSequence(
                     owner = GlyphOwner.CEILING_FINALE,
                     label = "Ceiling ${cfg.chargeCeilingPct}%",
                     steps = seq,
-                    finaleSound = cfg.finaleSound,
+                    slot = EventSlot.CEILING_FINALE,
                     force = true,
                 )
             } else if (pct <= cfg.chargeCeilingPct - 2) {
@@ -218,23 +240,35 @@ class GlyphMonitorService : LifecycleService() {
             ceilingFired = false
         }
 
-        // 2. Low Battery one-shot expression
+        // 2. Low Battery expression with configurable Repeat Cooldown (Once / 5m / 15m)
         if (cfg.lowBatteryEnabled && !charging) {
-            if (pct <= cfg.lowBatteryThresholdPct && !lowBatteryFired) {
-                lowBatteryFired = true
-                val seq = GlyphPatterns.lowBatterySequence(cfg.lowBatteryPattern)
-                GlyphEngine.playSequence(
-                    owner = GlyphOwner.LOW_BATTERY,
-                    label = "Low Battery ${pct}%",
-                    steps = seq,
-                    lowSound = cfg.lowBatterySound,
-                    force = false,
-                )
+            if (pct <= cfg.lowBatteryThresholdPct) {
+                val canRepeat = cfg.lowBatteryCooldown != LowCooldown.ONCE &&
+                    (now - lastLowAlertMs) >= cfg.lowBatteryCooldown.ms
+                if (!lowBatteryFired || canRepeat) {
+                    lowBatteryFired = true
+                    lastLowAlertMs = now
+                    val custom = cfg.savedCustomSlotFor(EventSlot.LOW_BATTERY)
+                    val seq = if (custom != null) {
+                        GlyphPatterns.composerSlotToSteps(custom, GlyphStep.Cue.DESK_KNOCK)
+                    } else {
+                        GlyphPatterns.lowBatterySequence(cfg.lowBatteryPattern)
+                    }
+                    GlyphEngine.playEventSequence(
+                        owner = GlyphOwner.LOW_BATTERY,
+                        label = "Low Battery ${pct}%",
+                        steps = seq,
+                        slot = EventSlot.LOW_BATTERY,
+                        force = false,
+                    )
+                }
             } else if (pct >= cfg.lowBatteryThresholdPct + 3) {
                 lowBatteryFired = false
+                lastLowAlertMs = 0L
             }
         } else {
             lowBatteryFired = false
+            lastLowAlertMs = 0L
         }
 
         // 3. Reverse Share 7.5 W cutoff guard
@@ -242,11 +276,11 @@ class GlyphMonitorService : LifecycleService() {
             if (pct <= cfg.reverseFloorPct && !reverseCutoffFired) {
                 reverseCutoffFired = true
                 chargeLoopJob?.cancel()
-                GlyphEngine.playSequence(
+                GlyphEngine.playEventSequence(
                     owner = GlyphOwner.LOW_BATTERY,
                     label = "Share Floor ${cfg.reverseFloorPct}%",
                     steps = GlyphPatterns.reverseShareCutoffSequence(),
-                    lowSound = cfg.lowBatterySound,
+                    slot = EventSlot.REVERSE_FLOOR,
                     force = true,
                 )
             } else if (pct > cfg.reverseFloorPct + 2) {
@@ -284,17 +318,29 @@ class GlyphMonitorService : LifecycleService() {
                     c.chargeEnabled && t.charging && !ceilingFired && t.pct < c.chargeCeilingPct -> {
                         // Passive charging climb is 100% SILENT
                         val frame = GlyphPatterns.chargeFillFrame(
-                            c.chargeFillPattern,
-                            t.pct.toFloat(),
-                            t.watts,
-                            t.tempC,
-                            sec,
+                            pattern = c.chargeFillPattern,
+                            batteryPct = t.pct.toFloat(),
+                            watts = t.watts,
+                            tempC = t.tempC,
+                            timeSec = sec,
+                            ceilingPct = c.chargeCeilingPct,
+                            scaleMode = c.chargeScaleMode,
                         )
-                        GlyphEngine.pushLiveFrame(GlyphOwner.CHARGE, frame, "Charge · ${t.pct}%")
+                        GlyphEngine.pushLiveFrame(
+                            owner = GlyphOwner.CHARGE,
+                            levels = frame,
+                            label = "Charge · ${t.pct}%",
+                            eventCapPct = c.tuningFor(EventSlot.CEILING_FINALE).brightnessCapPct,
+                        )
                     }
                     c.reverseShareEnabled && !t.charging && t.outgoingWatts > 0.35f && !reverseCutoffFired -> {
                         val frame = GlyphMath.reverseShareFrame(t.pct, c.reverseFloorPct, t.outgoingWatts, sec)
-                        GlyphEngine.pushLiveFrame(GlyphOwner.REVERSE_SHARE, frame, "Reverse · ${String.format(java.util.Locale.US, "%.1fW", t.outgoingWatts)}")
+                        GlyphEngine.pushLiveFrame(
+                            owner = GlyphOwner.REVERSE_SHARE,
+                            levels = frame,
+                            label = "Reverse · ${String.format(Locale.US, "%.1fW", t.outgoingWatts)}",
+                            eventCapPct = c.tuningFor(EventSlot.REVERSE_FLOOR).brightnessCapPct,
+                        )
                     }
                     else -> break
                 }
@@ -307,7 +353,7 @@ class GlyphMonitorService : LifecycleService() {
 
     /**
      * Real AudioManager volume observer: exact 2 levels/click via 30-step math.
-     * STRICT RULE: NEVER plays an end-chime at 100% or 0% — optional 14 ms dry tick only.
+     * STRICT INVARIANT: NEVER plays an end-chime at 100% or 0% — optional 14 ms dry tick only.
      */
     private fun checkVolumeChange() {
         val cfg = GlyphPrefs.config.value

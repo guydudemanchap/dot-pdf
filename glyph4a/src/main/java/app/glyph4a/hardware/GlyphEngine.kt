@@ -2,14 +2,21 @@ package app.glyph4a.hardware
 
 import android.content.ComponentName
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
-import app.glyph4a.core.FinaleSound
 import app.glyph4a.core.GlyphMath
 import app.glyph4a.core.GlyphStep
-import app.glyph4a.core.LowBatterySound
+import app.glyph4a.data.EventSlot
+import app.glyph4a.data.EventTuning
+import app.glyph4a.data.GlyphConfig
+import app.glyph4a.data.GlyphPrefs
+import app.glyph4a.data.HapticPunch
+import app.glyph4a.data.SoundSlotConfig
+import app.glyph4a.data.SoundSourceType
 import com.nothing.ketchum.Common
 import com.nothing.ketchum.Glyph
 import com.nothing.ketchum.GlyphManager
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -19,7 +26,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.Calendar
 import kotlin.coroutines.coroutineContext
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 enum class HardwareLink(val badge: String) {
     PHONE_4A_LIVE("4a LIVE"),
@@ -49,32 +59,54 @@ enum class GlyphOwner(val priority: Int, val label: String) {
 }
 
 /**
- * Single-owner deterministic hardware driver for Nothing Phone (4a) (`DEVICE_25111`, indices `0..5`).
+ * Single-owner deterministic 12-bit hardware driver for Nothing Phone (4a) (`DEVICE_25111`, indices `0..5`).
  *
- * - Uses official `com.nothing.ketchum` SDK (`Common.is25111()`, `Glyph.DEVICE_25111`,
- *   2-arg `GlyphFrame.Builder().buildChannel(index, light)`).
- * - Drives native 12-bit hardware LED controller PWM (`0..4000` per zone) in a single Binder IPC
- *   call only when the quantized 6-zone frame changes — zero software PWM flicker and zero idle
- *   Binder polling.
+ * - Drives native 12-bit hardware LED controller luminance (`0..4000`) via 2-arg
+ *   `GlyphFrame.Builder().buildChannel(index, light)` + `toggle()`.
+ * - Supports smooth 30 fps 12-bit snap-attack (15 ms) & exponential phosphor-melt decay
+ *   (`4000 → 1800 → 700 → 220 → 0`) ONLY while animating, dropping to ZERO Binder calls when static/idle.
+ * - Applies Master Brightness Cap, per-event Brightness Cap, and Night Dim Schedule automatically.
  * - Falls back cleanly to `SIMULATOR` mode on non-4a devices with zero crashes.
- * - Guarantees zero ghost loops and 100% silence when idle.
  */
 object GlyphEngine {
     private const val TAG = "Glyph4aEngine"
+    private const val ANIM_FRAME_MS = 33L // 30 fps ONLY while actively interpolating
+
+    fun hardwareLuminance(level: Int): Int =
+        GlyphMath.LEVEL_TO_HW_LIGHT[level.coerceIn(0, GlyphMath.MAX_LEVEL)]
 
     /**
-     * Perceptually gamma-calibrated 12-bit hardware luminance LUT for Phone (4a)'s 3,500-nit LEDs
-     * (`0 = off` .. `4000 = GlyphFrame.DEFAULT_LIGHT`). Driven natively by the LED controller IC
-     * with zero software PWM strobing.
+     * Computes effective 12-bit hardware ceiling (`0..4000`) honoring Master Brightness Cap,
+     * optional per-event Brightness Cap, and Night Dim Schedule (defaulting L5 cap to `900` during sleep hours).
      */
-    private val LEVEL_TO_HW_LIGHT = intArrayOf(0, 280, 760, 1500, 2600, 4000)
+    fun effectiveMaxHwLight(
+        cfg: GlyphConfig = GlyphPrefs.config.value,
+        eventCapPct: Int = 100,
+        hourOfDay: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
+    ): Int {
+        val master = (cfg.masterBrightnessCapPct.coerceIn(15, 100) / 100f)
+        val event = (eventCapPct.coerceIn(15, 100) / 100f)
+        var cap = (GlyphMath.MAX_HW_LIGHT * master * event).roundToInt().coerceIn(200, GlyphMath.MAX_HW_LIGHT)
+        if (cfg.nightDimEnabled && isHourInSchedule(hourOfDay, cfg.nightDimStartHour, cfg.nightDimEndHour)) {
+            cap = minOf(cap, cfg.nightDimMaxHwLight.coerceIn(280, GlyphMath.MAX_HW_LIGHT))
+        }
+        return cap
+    }
 
-    fun hardwareLuminance(level: Int): Int = LEVEL_TO_HW_LIGHT[level.coerceIn(0, GlyphMath.MAX_LEVEL)]
+    fun isHourInSchedule(hour: Int, startHour: Int, endHour: Int): Boolean {
+        val h = ((hour % 24) + 24) % 24
+        val s = ((startHour % 24) + 24) % 24
+        val e = ((endHour % 24) + 24) % 24
+        return if (s == e) false else if (s < e) h in s until e else (h >= s || h < e)
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private val _levels = MutableStateFlow(GlyphMath.zero())
     val levels: StateFlow<IntArray> = _levels
+
+    private val _hwLevels = MutableStateFlow(GlyphMath.zero())
+    val hwLevels: StateFlow<IntArray> = _hwLevels
 
     private val _owner = MutableStateFlow(GlyphOwner.IDLE)
     val owner: StateFlow<GlyphOwner> = _owner
@@ -91,7 +123,7 @@ object GlyphEngine {
     @Volatile private var initialized = false
     @Volatile private var manager: GlyphManager? = null
     @Volatile private var sessionOpen = false
-    @Volatile private var lastHardwareState = -1
+    @Volatile private var lastWrittenHw: IntArray? = null
 
     @Synchronized
     fun init(context: Context) {
@@ -110,7 +142,7 @@ object GlyphEngine {
                     val ok = runCatching { gm.register(Glyph.DEVICE_25111) }.getOrDefault(false)
                     if (!ok) {
                         sessionOpen = false
-                        lastHardwareState = -1
+                        lastWrittenHw = null
                         _hardwareLink.value = HardwareLink.AUTH_REQUIRED
                         Log.w(TAG, "Glyph.DEVICE_25111 register returned false")
                         return
@@ -118,12 +150,12 @@ object GlyphEngine {
                     runCatching {
                         gm.openSession()
                         sessionOpen = true
-                        lastHardwareState = 0
+                        lastWrittenHw = GlyphMath.zero()
                         _hardwareLink.value = HardwareLink.PHONE_4A_LIVE
                         gm.turnOff()
                     }.onFailure { err ->
                         sessionOpen = false
-                        lastHardwareState = -1
+                        lastWrittenHw = null
                         _hardwareLink.value = HardwareLink.SIMULATOR
                         Log.w(TAG, "openSession failed; using simulator", err)
                     }
@@ -131,7 +163,7 @@ object GlyphEngine {
 
                 override fun onServiceDisconnected(componentName: ComponentName?) {
                     sessionOpen = false
-                    lastHardwareState = -1
+                    lastWrittenHw = null
                     _hardwareLink.value = HardwareLink.SIMULATOR
                     runCatching { gm.closeSession() }
                 }
@@ -140,7 +172,7 @@ object GlyphEngine {
             Log.w(TAG, "Glyph SDK unavailable; running in simulator mode", t)
             _hardwareLink.value = HardwareLink.SIMULATOR
             sessionOpen = false
-            lastHardwareState = -1
+            lastWrittenHw = null
             manager = null
         }
     }
@@ -173,7 +205,7 @@ object GlyphEngine {
                             activeJob = null
                             _owner.value = GlyphOwner.IDLE
                             _statusText.value = GlyphOwner.IDLE.label
-                            applyLevelsInternal(GlyphMath.zero())
+                            applyHwInternal(GlyphMath.zero(), GlyphMath.zero())
                         }
                     }
                 }
@@ -182,38 +214,147 @@ object GlyphEngine {
         }
     }
 
-    /** Plays a finite deterministic sequence once, then guarantees `turnOff()` + `Idle · Silent`. */
-    fun playSequence(
+    /**
+     * Plays a finite 12-bit snap-attack + phosphor-melt choreography honoring per-event [tuning],
+     * universal [soundSlot], repeat count, speed, brightness cap, haptic punch, and
+     * "Sync Glyph to Imported Sound" when enabled on an imported audio file.
+     */
+    fun playEventSequence(
         owner: GlyphOwner,
         label: String,
         steps: List<GlyphStep>,
-        finaleSound: FinaleSound = FinaleSound.SILENT,
-        lowSound: LowBatterySound = LowBatterySound.SILENT,
+        slot: EventSlot? = null,
+        soundOverride: SoundSlotConfig? = null,
+        tuningOverride: EventTuning? = null,
         force: Boolean = true,
-    ): Boolean = runExclusive(owner, label, force) {
-        for (step in steps) {
-            if (!coroutineContext.isActive) break
-            applyLevelsInternal(step.levels)
-            when (step.cue) {
-                GlyphStep.Cue.NONE -> Unit
-                GlyphStep.Cue.FINALE_SOUND -> {
-                    GlyphHaptics.play(HapticCue.LOCK)
-                    GlyphAudio.playFinaleSound(finaleSound)
-                }
-                GlyphStep.Cue.LOW_TAP -> {
-                    GlyphHaptics.play(HapticCue.DOUBLE_KNOCK)
-                    GlyphAudio.playLowBatterySound(lowSound)
-                }
-                GlyphStep.Cue.HAPTIC_TICK -> GlyphHaptics.play(HapticCue.TICK)
-                GlyphStep.Cue.HAPTIC_CLICK -> GlyphHaptics.play(HapticCue.CLICK)
+    ): Boolean {
+        val cfg = GlyphPrefs.config.value
+        val sound = soundOverride ?: slot?.let { cfg.soundFor(it) }
+        val tuning = tuningOverride ?: slot?.let { cfg.tuningFor(it) } ?: EventTuning()
+
+        // If user enabled "Sync Glyph to Imported Sound" on an imported/system audio source, drive A1-A6 directly from audio!
+        if (sound != null && sound.syncGlyphToAudio && sound.sourceType != SoundSourceType.BUILT_IN && !sound.customUri.isNullOrBlank()) {
+            return runExclusive(owner, label, force) {
+                val cap = effectiveMaxHwLight(cfg, tuning.brightnessCapPct)
+                val scale = cap / GlyphMath.MAX_HW_LIGHT.toFloat()
+                val done = CompletableDeferred<Unit>()
+                GlyphHaptics.play(HapticCue.CLICK, tuning.hapticPunch)
+                GlyphAudio.playSlot(
+                    slot = sound,
+                    onSyncHwFrame = { rawHw ->
+                        val scaled = IntArray(GlyphMath.ZONES) { i -> (rawHw[i] * scale).roundToInt().coerceIn(0, cap) }
+                        applyHwInternal(scaled, GlyphMath.hwToLevels(scaled))
+                    },
+                    onFinished = { done.complete(Unit) },
+                )
+                done.await()
+                applyHwInternal(GlyphMath.zero(), GlyphMath.zero())
             }
-            if (step.durationMs > 0L) delay(step.durationMs)
         }
-        applyLevelsInternal(GlyphMath.zero())
+
+        val speed = tuning.speed.coerceIn(0.5f, 2.0f)
+        val repeats = tuning.repeatCount.coerceIn(1, 3)
+        val capHw = effectiveMaxHwLight(cfg, tuning.brightnessCapPct)
+        val punch = tuning.hapticPunch
+
+        return runExclusive(owner, label, force) {
+            var currentHw = _hwLevels.value.copyOf()
+            repeat(repeats) { repIdx ->
+                for (step in steps) {
+                    if (!coroutineContext.isActive) break
+                    val scaledDur = (step.durationMs / speed).toLong().coerceAtLeast(24L)
+                    val targetLevels = GlyphMath.clampLevels(step.levels)
+                    val targetHw = GlyphMath.levelsToHw(targetLevels, capHw)
+
+                    // Trigger synced X-axis haptic + studio audio keyframe
+                    triggerCue(step.cue, sound, punch, repIdx)
+
+                    // 12-bit Snap-Attack (15 ms) + Phosphor-Melt interpolation ONLY while values are changing!
+                    val startHw = currentHw.copyOf()
+                    val hasRising = (0 until GlyphMath.ZONES).any { targetHw[it] > startHw[it] }
+                    val hasFalling = (0 until GlyphMath.ZONES).any { targetHw[it] < startHw[it] } && step.meltTauMs > 1f
+                    val stepStart = SystemClock.elapsedRealtime()
+
+                    if (!hasRising && !hasFalling) {
+                        applyHwInternal(targetHw, targetLevels)
+                        currentHw = targetHw.copyOf()
+                        delay(scaledDur)
+                    } else {
+                        val tau = (step.meltTauMs / speed).coerceAtLeast(18f)
+                        while (coroutineContext.isActive) {
+                            val elapsed = SystemClock.elapsedRealtime() - stepStart
+                            if (elapsed >= scaledDur) break
+
+                            val frameHw = IntArray(GlyphMath.ZONES) { i ->
+                                val s = startHw[i]
+                                val t = targetHw[i]
+                                when {
+                                    t > s -> GlyphMath.snapAttack12Bit(s, t, elapsed, attackMs = 15f)
+                                    t < s && step.meltTauMs > 1f -> GlyphMath.phosphorMelt12Bit(s, t, elapsed, tauMs = tau)
+                                    else -> t
+                                }
+                            }
+                            applyHwInternal(frameHw, GlyphMath.hwToLevels(frameHw))
+                            currentHw = frameHw
+
+                            val settled = (0 until GlyphMath.ZONES).all { abs(frameHw[it] - targetHw[it]) <= 15 }
+                            if (settled) {
+                                // Settled cleanly: hold static target with ZERO Binder writes for remainder of step!
+                                applyHwInternal(targetHw, targetLevels)
+                                currentHw = targetHw.copyOf()
+                                val remain = scaledDur - (SystemClock.elapsedRealtime() - stepStart)
+                                if (remain > 0L) delay(remain)
+                                break
+                            }
+                            val nextWait = minOf(ANIM_FRAME_MS, (scaledDur - elapsed).coerceAtLeast(1L))
+                            delay(nextWait)
+                        }
+                    }
+                }
+                if (repIdx < repeats - 1) {
+                    applyHwInternal(GlyphMath.zero(), GlyphMath.zero())
+                    currentHw = GlyphMath.zero()
+                    delay((220L / speed).toLong())
+                }
+            }
+            applyHwInternal(GlyphMath.zero(), GlyphMath.zero())
+        }
     }
 
-    /** Push a live frame while [owner] holds ownership (acquires if idle or higher priority). */
-    fun pushLiveFrame(owner: GlyphOwner, levels: IntArray, label: String = owner.label) {
+    private fun triggerCue(cue: GlyphStep.Cue, sound: SoundSlotConfig?, punch: HapticPunch, repeatIdx: Int) {
+        when (cue) {
+            GlyphStep.Cue.NONE -> Unit
+            GlyphStep.Cue.SLOT_SOUND -> {
+                if (repeatIdx == 0 && sound != null) GlyphAudio.playSlot(sound)
+            }
+            GlyphStep.Cue.FINALE_SLAM -> {
+                GlyphHaptics.play(HapticCue.FINALE_SLAM, punch)
+                if (repeatIdx == 0 && sound != null) GlyphAudio.playSlot(sound)
+            }
+            GlyphStep.Cue.DESK_KNOCK -> {
+                GlyphHaptics.play(HapticCue.DESK_KNOCK, punch)
+                if (repeatIdx == 0 && sound != null) GlyphAudio.playSlot(sound)
+            }
+            GlyphStep.Cue.ASCEND_1 -> GlyphHaptics.play(HapticCue.ASCEND_1, punch)
+            GlyphStep.Cue.ASCEND_2 -> GlyphHaptics.play(HapticCue.ASCEND_2, punch)
+            GlyphStep.Cue.ASCEND_3 -> GlyphHaptics.play(HapticCue.ASCEND_3, punch)
+            GlyphStep.Cue.LOW_TICK -> GlyphHaptics.play(HapticCue.LOW_TICK, punch)
+            GlyphStep.Cue.HAPTIC_TICK -> GlyphHaptics.play(HapticCue.TICK, punch)
+            GlyphStep.Cue.HAPTIC_CLICK -> GlyphHaptics.play(HapticCue.CLICK, punch)
+            GlyphStep.Cue.SHAKE_PEEK -> {
+                GlyphHaptics.play(HapticCue.SHAKE_PEEK, punch)
+                if (repeatIdx == 0 && sound != null) GlyphAudio.playSlot(sound)
+            }
+        }
+    }
+
+    /** Push a live quantized 0..5 frame while [owner] holds ownership (applies global/event brightness cap & night dim). */
+    fun pushLiveFrame(
+        owner: GlyphOwner,
+        levels: IntArray,
+        label: String = owner.label,
+        eventCapPct: Int = 100,
+    ) {
         synchronized(ownerLock) {
             if (_owner.value != owner) {
                 if (_owner.value != GlyphOwner.IDLE && _owner.value.priority > owner.priority) return
@@ -223,7 +364,9 @@ object GlyphEngine {
             }
             _statusText.value = label
         }
-        applyLevelsInternal(levels)
+        val clamped = GlyphMath.clampLevels(levels)
+        val cap = effectiveMaxHwLight(GlyphPrefs.config.value, eventCapPct)
+        applyHwInternal(GlyphMath.levelsToHw(clamped, cap), clamped)
     }
 
     /** Release ownership only if [owner] is currently the active owner. */
@@ -235,11 +378,11 @@ object GlyphEngine {
             _owner.value = GlyphOwner.IDLE
             _statusText.value = GlyphOwner.IDLE.label
         }
-        GlyphAudio.stopReferenceTone()
-        applyLevelsInternal(GlyphMath.zero())
+        GlyphAudio.stopAllPlayback()
+        applyHwInternal(GlyphMath.zero(), GlyphMath.zero())
     }
 
-    /** Hard stop: cancels every active loop, silences audio, calls `turnOff()`, returns to `Idle · Silent`. */
+    /** Hard stop: cancels every active loop, silences all audio, calls `turnOff()`, returns to `Idle · Silent`. */
     fun stopAll() {
         synchronized(ownerLock) {
             activeJob?.cancel()
@@ -247,8 +390,8 @@ object GlyphEngine {
             _owner.value = GlyphOwner.IDLE
             _statusText.value = GlyphOwner.IDLE.label
         }
-        GlyphAudio.stopReferenceTone()
-        applyLevelsInternal(GlyphMath.zero())
+        GlyphAudio.stopAllPlayback()
+        applyHwInternal(GlyphMath.zero(), GlyphMath.zero())
     }
 
     @Synchronized
@@ -263,37 +406,38 @@ object GlyphEngine {
             }
         }
         sessionOpen = false
-        lastHardwareState = -1
+        lastWrittenHw = null
         initialized = false
         manager = null
     }
 
-    private fun applyLevelsInternal(raw: IntArray) {
-        val clamped = GlyphMath.clampLevels(raw)
-        _levels.value = clamped
-        writeHardwareLevels(clamped)
+    private fun applyHwInternal(hw: IntArray, quantized: IntArray) {
+        _hwLevels.value = hw
+        _levels.value = quantized
+        writeHardwareHw(hw)
     }
 
     /**
      * Drives Phone (4a)'s LED controller natively in a single Binder IPC call via 2-arg
-     * `buildChannel(index, light)` (0..4000 hardware PWM) ONLY when the quantized frame changes.
+     * `buildChannel(index, light)` (`0..4000`) ONLY when the 6-zone hardware vector changes.
      */
-    private fun writeHardwareLevels(clamped: IntArray) {
-        val state = GlyphMath.stateCode(clamped)
-        if (state == lastHardwareState) return
-        lastHardwareState = state
+    private fun writeHardwareHw(hw: IntArray) {
+        val prev = lastWrittenHw
+        if (prev != null && prev.contentEquals(hw)) return
+        lastWrittenHw = hw.copyOf()
 
         val gm = manager ?: return
         if (!sessionOpen) return
         runCatching {
-            if (state == 0) {
+            val allOff = hw.all { it <= 0 }
+            if (allOff) {
                 gm.turnOff()
             } else {
                 val builder = gm.glyphFrameBuilder
                 for (i in 0 until GlyphMath.ZONES) {
-                    val hwLight = hardwareLuminance(clamped[i])
-                    if (hwLight > 0) {
-                        builder.buildChannel(i, hwLight)
+                    val v = hw[i].coerceIn(0, GlyphMath.MAX_HW_LIGHT)
+                    if (v > 0) {
+                        builder.buildChannel(i, v)
                     }
                 }
                 gm.toggle(builder.build())

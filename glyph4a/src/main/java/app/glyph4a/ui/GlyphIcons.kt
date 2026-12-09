@@ -185,4 +185,38 @@ object GlyphIcons {
             moveTo(15f, 9f); lineTo(15f, 5f); lineTo(5f, 5f); lineTo(5f, 15f); lineTo(9f, 15f)
         }
     }
+
+    val Settings: ImageVector by lazy {
+        strokeIcon("Settings") {
+            moveTo(12f, 8.8f)
+            arcTo(3.2f, 3.2f, 0f, true, false, 12f, 15.2f)
+            arcTo(3.2f, 3.2f, 0f, true, false, 12f, 8.8f)
+            moveTo(12f, 3.5f); lineTo(12f, 5.5f)
+            moveTo(12f, 18.5f); lineTo(12f, 20.5f)
+            moveTo(3.5f, 12f); lineTo(5.5f, 12f)
+            moveTo(18.5f, 12f); lineTo(20.5f, 12f)
+            moveTo(6f, 6f); lineTo(7.4f, 7.4f)
+            moveTo(16.6f, 16.6f); lineTo(18f, 18f)
+            moveTo(18f, 6f); lineTo(16.6f, 7.4f)
+            moveTo(7.4f, 16.6f); lineTo(6f, 18f)
+        }
+    }
+
+    val AudioFile: ImageVector by lazy {
+        strokeIcon("AudioFile") {
+            moveTo(9f, 18f); lineTo(9f, 6f); lineTo(19f, 4.5f); lineTo(19f, 16.5f)
+            moveTo(6.5f, 18f)
+            arcTo(2.5f, 2.5f, 0f, true, false, 11.5f, 18f)
+            arcTo(2.5f, 2.5f, 0f, true, false, 6.5f, 18f)
+            moveTo(16.5f, 16.5f)
+            arcTo(2.5f, 2.5f, 0f, true, false, 21.5f, 16.5f)
+            arcTo(2.5f, 2.5f, 0f, true, false, 16.5f, 16.5f)
+        }
+    }
+
+    val ChevronRight: ImageVector by lazy {
+        strokeIcon("ChevronRight") {
+            moveTo(9.5f, 6.5f); lineTo(15f, 12f); lineTo(9.5f, 17.5f)
+        }
+    }
 }

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,13 +35,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.glyph4a.core.GlyphMath
+import app.glyph4a.data.ComposerSlot
+import app.glyph4a.data.EventSlot
 import app.glyph4a.data.GlyphConfig
 import app.glyph4a.data.GlyphPrefs
+import app.glyph4a.data.ProfileCodec
 import app.glyph4a.hardware.GlyphAudio
 import app.glyph4a.hardware.GlyphEngine
 import app.glyph4a.hardware.GlyphHaptics
@@ -54,6 +60,7 @@ import app.glyph4a.ui.HardwareTwinHero
 import app.glyph4a.ui.MonoTelemetryStyle
 import app.glyph4a.ui.SectionLabel
 import app.glyph4a.ui.SheetHeader
+import app.glyph4a.ui.SoundPickerRow
 import app.glyph4a.ui.SwissButton
 import app.glyph4a.ui.SwissCard
 import app.glyph4a.ui.SwissSliderRow
@@ -76,18 +83,17 @@ private enum class ArcadeGame(val label: String) {
 fun ArcadeSheet(
     config: GlyphConfig,
     levels: IntArray,
+    hwLevels: IntArray,
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var game by remember { mutableStateOf(ArcadeGame.STOP_LIGHT) }
 
-    // Stop the Light state
     var stopRunning by remember { mutableStateOf(false) }
     var dotPos by remember { mutableIntStateOf(0) }
     var streak by remember { mutableIntStateOf(0) }
     var stopFeedback by remember { mutableStateOf("Tap Start, then lock on A3 or A4") }
 
-    // 6-Bar Echo state
     var echoSequence by remember { mutableStateOf<List<Int>>(emptyList()) }
     var echoInputIdx by remember { mutableIntStateOf(0) }
     var echoShowing by remember { mutableStateOf(false) }
@@ -105,7 +111,7 @@ fun ArcadeSheet(
                 val frame = IntArray(6) { i ->
                     when {
                         i == pos -> 5
-                        i == 2 || i == 3 -> 1 // Dim L1 target zone A3/A4
+                        i == 2 || i == 3 -> 1
                         else -> 0
                     }
                 }
@@ -150,9 +156,9 @@ fun ArcadeSheet(
     fun tapEchoPad(bar: Int) {
         if (echoShowing || echoSequence.isEmpty()) return
         GlyphAudio.playPentatonicNote(bar, 0.16)
-        GlyphHaptics.play(HapticCue.TICK)
         val expected = echoSequence[echoInputIdx]
         if (bar == expected) {
+            GlyphHaptics.play(HapticCue.ARCADE_HIT)
             GlyphEngine.pushLiveFrame(GlyphOwner.ARCADE, IntArray(6) { if (it == bar) 5 else 0 }, "Echo · A${bar + 1}")
             echoInputIdx++
             if (echoInputIdx >= echoSequence.size) {
@@ -168,7 +174,7 @@ fun ArcadeSheet(
                 }
             }
         } else {
-            GlyphHaptics.play(HapticCue.DOUBLE_KNOCK)
+            GlyphHaptics.play(HapticCue.ARCADE_MISS)
             echoFeedback = "Missed on A${expected + 1} · Score ${(echoSequence.size - 1).coerceAtLeast(0)}"
             echoSequence = emptyList()
             GlyphEngine.releaseIfOwner(GlyphOwner.ARCADE)
@@ -196,6 +202,7 @@ fun ArcadeSheet(
 
         HardwareTwinHero(
             levels = levels,
+            hwLevels = hwLevels,
             subtitle = if (game == ArcadeGame.STOP_LIGHT) "Streak $streak · Best ${config.stopLightBest}" else "Round $echoRound · Best ${config.echoBest}",
         )
 
@@ -254,13 +261,13 @@ fun ArcadeSheet(
                                 streak = nextStreak
                                 if (nextStreak > config.stopLightBest) GlyphPrefs.update { it.copy(stopLightBest = nextStreak) }
                                 stopFeedback = "Locked on A${dotPos + 1} · Faster!"
-                                GlyphHaptics.play(HapticCue.LOCK)
+                                GlyphHaptics.play(HapticCue.ARCADE_HIT)
                                 GlyphAudio.playPentatonicNote(dotPos, 0.14)
                                 launchStopLoop(nextStreak)
                             } else {
                                 stopRunning = false
                                 stopFeedback = "Missed on A${dotPos + 1} · Final streak $streak"
-                                GlyphHaptics.play(HapticCue.DOUBLE_KNOCK)
+                                GlyphHaptics.play(HapticCue.ARCADE_MISS)
                                 GlyphEngine.releaseIfOwner(GlyphOwner.ARCADE)
                             }
                         },
@@ -327,7 +334,7 @@ fun ArcadeSheet(
     }
 }
 
-// ------------------------------------------------------------------ 11. 6×16 Multi-Level Composer
+// ------------------------------------------------------------------ 11. 6×16 Multi-Level Composer (with 6 Persistent Named Slots)
 
 private enum class ComposerPreset(val label: String) {
     FINALE_123("1-2-3 Finale"),
@@ -339,22 +346,56 @@ private enum class ComposerPreset(val label: String) {
 
 @Composable
 fun ComposerSheet(
+    config: GlyphConfig,
     levels: IntArray,
+    hwLevels: IntArray,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
+    var selectedSlotIdx by remember { mutableIntStateOf(0) }
+    val savedSlot = config.composerSlots.getOrNull(selectedSlotIdx) ?: ComposerSlot(selectedSlotIdx, "Slot ${selectedSlotIdx + 1}")
+    var slotName by remember(selectedSlotIdx) { mutableStateOf(savedSlot.name) }
+
     val grid = remember {
         mutableStateListOf<IntArray>().apply {
             repeat(16) { add(IntArray(6)) }
-            loadPreset(this, ComposerPreset.FINALE_123)
+            val s0 = config.composerSlots.firstOrNull()
+            if (s0 != null && s0.hasAnyLit()) {
+                for (c in 0 until 16) this[c] = s0.steps[c].copyOf()
+            } else {
+                loadPreset(this, ComposerPreset.FINALE_123)
+            }
         }
     }
-    var bpm by remember { mutableIntStateOf(140) }
+    var bpm by remember { mutableIntStateOf(savedSlot.bpm) }
     var audioNotes by remember { mutableStateOf(true) }
     var playing by remember { mutableStateOf(false) }
     var playhead by remember { mutableIntStateOf(-1) }
     var activePreset by remember { mutableStateOf(ComposerPreset.FINALE_123) }
-    var copiedNotice by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+
+    fun loadSavedSlot(idx: Int) {
+        selectedSlotIdx = idx
+        val target = config.composerSlots.getOrNull(idx) ?: ComposerSlot(idx, "Slot ${idx + 1}")
+        slotName = target.name
+        bpm = target.bpm
+        for (c in 0 until 16) grid[c] = target.steps.getOrNull(c)?.copyOf() ?: IntArray(6)
+        notice = if (target.hasAnyLit()) "Loaded ${target.name}" else "Selected empty ${target.name}"
+    }
+
+    fun saveCurrentSlot() {
+        val cleanName = slotName.trim().ifBlank { "Slot ${selectedSlotIdx + 1}" }.take(24)
+        slotName = cleanName
+        val slot = ComposerSlot(
+            index = selectedSlotIdx,
+            name = cleanName,
+            bpm = bpm,
+            steps = List(16) { c -> grid[c].copyOf() },
+        )
+        GlyphPrefs.saveComposerSlot(slot)
+        GlyphHaptics.play(HapticCue.LOCK)
+        notice = "Saved \"$cleanName\" — selectable in Ceiling, Low Battery & Shake Peek"
+    }
 
     fun stopComposer() {
         playing = false
@@ -364,16 +405,18 @@ fun ComposerSheet(
 
     fun startComposer() {
         playing = true
+        val soundSlot = config.soundFor(EventSlot.COMPOSER)
+        val capPct = config.tuningFor(EventSlot.COMPOSER).brightnessCapPct
         GlyphEngine.runExclusive(GlyphOwner.COMPOSER, "Composer · $bpm BPM") {
             var col = 0
             while (coroutineContext.isActive && playing) {
                 playhead = col
                 val frame = grid[col].copyOf()
-                GlyphEngine.pushLiveFrame(GlyphOwner.COMPOSER, frame, "Composer · Step ${col + 1}/16")
+                GlyphEngine.pushLiveFrame(GlyphOwner.COMPOSER, frame, "Composer · Step ${col + 1}/16", eventCapPct = capPct)
                 if (audioNotes) {
                     val loudest = frame.indices.maxByOrNull { frame[it] } ?: -1
                     if (loudest in 0..5 && frame[loudest] > 0) {
-                        GlyphAudio.playPentatonicNote(loudest, 0.14)
+                        GlyphAudio.playPentatonicNote(loudest, 0.14, gainPct = soundSlot.gainPct)
                     }
                 }
                 val stepMs = (60_000L / (bpm.coerceIn(60, 240) * 2)).coerceAtLeast(60L)
@@ -384,14 +427,9 @@ fun ComposerSheet(
         }
     }
 
-    fun exportJson(): String = buildString {
-        append("{\"device\":\"DEVICE_25111\",\"bpm\":$bpm,\"steps\":[")
-        for (c in 0 until 16) {
-            if (c > 0) append(',')
-            append(grid[c].joinToString(",", "[", "]"))
-        }
-        append("]}")
-    }
+    fun exportJson(): String = ProfileCodec.encodeComposerSlot(
+        ComposerSlot(selectedSlotIdx, slotName.ifBlank { "Slot ${selectedSlotIdx + 1}" }, bpm, List(16) { grid[it].copyOf() }),
+    )
 
     fun exportKotlin(): String = buildString {
         appendLine("val sequence = listOf(")
@@ -405,7 +443,21 @@ fun ComposerSheet(
     fun copyToClipboard(label: String, text: String) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         cm?.setPrimaryClip(ClipData.newPlainText(label, text))
-        copiedNotice = "Copied $label to clipboard"
+        notice = "Copied $label to clipboard"
+    }
+
+    fun importJsonFromClipboard() {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val raw = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+        val parsed = raw?.let { ProfileCodec.decodeComposerSlot(it, selectedSlotIdx) }
+        if (parsed != null) {
+            slotName = parsed.name
+            bpm = parsed.bpm
+            for (c in 0 until 16) grid[c] = parsed.steps[c].copyOf()
+            notice = "Imported \"${parsed.name}\" from clipboard"
+        } else {
+            notice = "Clipboard does not contain a valid Composer JSON"
+        }
     }
 
     DisposableEffect(Unit) {
@@ -420,29 +472,73 @@ fun ComposerSheet(
     ) {
         SheetHeader(
             title = "6×16 Composer",
-            subtitle = "Tap any cell to cycle brightness L0→L5 across 6 bars × 16 steps, then export JSON or Kotlin.",
+            subtitle = "Tap any cell to cycle L0→L5, save into 6 named slots, and reuse them inside Charge Ceiling, Low Battery & Shake Peek.",
             onBack = onBack,
         )
 
         HardwareTwinHero(
             levels = levels,
-            subtitle = if (playing && playhead >= 0) "Playing step ${playhead + 1}/16 · $bpm BPM" else "6 bars × 16 steps · $bpm BPM",
+            hwLevels = hwLevels,
+            subtitle = if (playing && playhead >= 0) "Playing step ${playhead + 1}/16 · $bpm BPM" else "$slotName · $bpm BPM",
         )
 
+        SectionLabel("6 Persistent Named Slots")
         SwissCard {
+            ChoiceChipsRow(
+                items = (0..5).toList(),
+                selected = selectedSlotIdx,
+                labelOf = { i ->
+                    val s = config.composerSlots.getOrNull(i)
+                    val mark = if (s?.hasAnyLit() == true) " ●" else ""
+                    "${s?.name ?: "Slot ${i + 1}"}$mark"
+                },
+                onSelect = { idx -> loadSavedSlot(idx) },
+            )
+            Spacer(Modifier.height(12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(GlyphTokens.Bg)
+                        .border(1.dp, GlyphTokens.PillBorder, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                ) {
+                    BasicTextField(
+                        value = slotName,
+                        onValueChange = { slotName = it.take(24) },
+                        singleLine = true,
+                        cursorBrush = SolidColor(GlyphTokens.Red),
+                        textStyle = TextStyle(
+                            color = GlyphTokens.Ink,
+                            fontFamily = GeistSans,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 14.sp,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 SwissButton(
-                    text = if (playing) "Stop" else "Play Loop",
-                    icon = if (playing) GlyphIcons.Stop else GlyphIcons.Play,
-                    activeRed = playing,
-                    primaryWhite = !playing,
-                    onClick = { if (playing) stopComposer() else startComposer() },
-                    modifier = Modifier.weight(1f),
+                    text = "Save Slot",
+                    primaryWhite = true,
+                    onClick = { saveCurrentSlot() },
                 )
             }
+        }
+
+        SwissCard {
+            SwissButton(
+                text = if (playing) "Stop Loop" else "Play Loop",
+                icon = if (playing) GlyphIcons.Stop else GlyphIcons.Play,
+                activeRed = playing,
+                primaryWhite = !playing,
+                onClick = { if (playing) stopComposer() else startComposer() },
+                modifier = Modifier.fillMaxWidth(),
+            )
             Spacer(Modifier.height(14.dp))
             SwissSliderRow(
                 label = "Sequencer BPM",
@@ -458,6 +554,8 @@ fun ComposerSheet(
                 checked = audioNotes,
                 onCheckedChange = { audioNotes = it },
             )
+            Spacer(Modifier.height(10.dp))
+            SoundPickerRow(slot = EventSlot.COMPOSER, sound = config.soundFor(EventSlot.COMPOSER))
         }
 
         SectionLabel("Presets")
@@ -468,7 +566,7 @@ fun ComposerSheet(
             onSelect = { preset ->
                 activePreset = preset
                 loadPreset(grid, preset)
-                copiedNotice = "Loaded ${preset.label}"
+                notice = "Loaded preset ${preset.label}"
             },
         )
 
@@ -480,16 +578,11 @@ fun ComposerSheet(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                // Row labels A1..A6
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Spacer(Modifier.height(14.dp))
                     for (r in 0 until 6) {
                         Box(modifier = Modifier.height(30.dp), contentAlignment = Alignment.Center) {
-                            Text(
-                                text = "A${r + 1}",
-                                color = GlyphTokens.Muted,
-                                style = MonoTelemetryStyle.copy(fontSize = 11.sp),
-                            )
+                            Text(text = "A${r + 1}", color = GlyphTokens.Muted, style = MonoTelemetryStyle.copy(fontSize = 11.sp))
                         }
                     }
                 }
@@ -543,11 +636,11 @@ fun ComposerSheet(
             }
         }
 
-        SectionLabel("Export Sequence")
+        SectionLabel("JSON / Kotlin Import & Export")
         SwissCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 SwissButton(
                     text = "Copy JSON",
@@ -556,13 +649,19 @@ fun ComposerSheet(
                     modifier = Modifier.weight(1f),
                 )
                 SwissButton(
-                    text = "Copy Kotlin",
-                    icon = GlyphIcons.Copy,
-                    onClick = { copyToClipboard("Kotlin", exportKotlin()) },
+                    text = "Paste JSON",
+                    onClick = { importJsonFromClipboard() },
                     modifier = Modifier.weight(1f),
                 )
             }
-            copiedNotice?.let { msg ->
+            Spacer(Modifier.height(8.dp))
+            SwissButton(
+                text = "Copy Kotlin Sequence",
+                icon = GlyphIcons.Copy,
+                onClick = { copyToClipboard("Kotlin", exportKotlin()) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            notice?.let { msg ->
                 Spacer(Modifier.height(10.dp))
                 Text(text = msg, color = GlyphTokens.Muted, style = MonoTelemetryStyle.copy(fontSize = 11.sp))
             }

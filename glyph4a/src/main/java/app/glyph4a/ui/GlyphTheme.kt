@@ -44,6 +44,19 @@ object GlyphTokens {
         4 -> Color(0xFFD1D1D6)
         else -> Color(0xFFFFFFFF)
     }
+
+    /** Continuous 12-bit (0..4000) hardware luminance color so phosphor melt renders smoothly on-screen. */
+    fun ledColorHw(hw: Int): Color {
+        val v = hw.coerceIn(0, 4000)
+        if (v <= 25) return LedOff
+        val t = (v / 4000f).coerceIn(0f, 1f)
+        // Perceptual gamma lift so low phosphor melt tail remains subtly visible on OLED
+        val p = kotlin.math.sqrt(t)
+        val r = 0x1E + ((0xFF - 0x1E) * p).toInt()
+        val g = 0x1E + ((0xFF - 0x1E) * p).toInt()
+        val b = 0x22 + ((0xFF - 0x22) * p).toInt()
+        return Color(r, g, b)
+    }
 }
 
 val GeistSans = FontFamily(

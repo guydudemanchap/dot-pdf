@@ -45,6 +45,7 @@ import app.glyph4a.sheets.LevelTunerSheet
 import app.glyph4a.sheets.LowBatterySheet
 import app.glyph4a.sheets.MetronomeDbSheet
 import app.glyph4a.sheets.ReverseShareSheet
+import app.glyph4a.sheets.SettingsSheet
 import app.glyph4a.sheets.ShakePeekSheet
 import app.glyph4a.sheets.SoundRoomSheet
 import app.glyph4a.sheets.VolumeProgressSheet
@@ -67,6 +68,7 @@ class MainActivity : ComponentActivity() {
             Glyph4aTheme {
                 val config by GlyphPrefs.config.collectAsState()
                 val levels by GlyphEngine.levels.collectAsState()
+                val hwLevels by GlyphEngine.hwLevels.collectAsState()
                 val owner by GlyphEngine.owner.collectAsState()
                 val statusText by GlyphEngine.statusText.collectAsState()
                 val hardwareLink by GlyphEngine.hardwareLink.collectAsState()
@@ -86,7 +88,6 @@ class MainActivity : ComponentActivity() {
                 }
 
                 fun navigateBackHome() {
-                    // Single-owner deterministic discipline: leaving an interactive sheet stops active preview/loops
                     val cur = GlyphEngine.owner.value
                     if (cur != GlyphOwner.CHARGE && cur != GlyphOwner.REVERSE_SHARE && cur != GlyphOwner.PROGRESS) {
                         GlyphEngine.stopAll()
@@ -107,6 +108,7 @@ class MainActivity : ComponentActivity() {
                 ) {
                     PersistentHardwareBar(
                         levels = levels,
+                        hwLevels = hwLevels,
                         owner = owner,
                         statusText = statusText,
                         hardwareLink = hardwareLink,
@@ -114,7 +116,7 @@ class MainActivity : ComponentActivity() {
                         onToggleMute = {
                             val nextMuted = !config.sfxMuted
                             GlyphPrefs.update { it.copy(sfxMuted = nextMuted) }
-                            if (nextMuted) GlyphAudio.stopReferenceTone()
+                            if (nextMuted) GlyphAudio.stopAllPlayback()
                         },
                         onOff = { GlyphEngine.stopAll() },
                     )
@@ -136,24 +138,24 @@ class MainActivity : ComponentActivity() {
                                     config = config,
                                     activeOwner = owner,
                                     onOpen = { dest ->
-                                        // Clean handoff when switching tools
                                         if (GlyphEngine.owner.value == GlyphOwner.PREVIEW) {
                                             GlyphEngine.stopAll()
                                         }
                                         route = dest
                                     },
                                 )
-                                GlyphRoute.CHARGE_CEILING -> ChargeCeilingSheet(config, levels, ::navigateBackHome)
-                                GlyphRoute.LOW_BATTERY -> LowBatterySheet(config, levels, ::navigateBackHome)
-                                GlyphRoute.REVERSE_SHARE -> ReverseShareSheet(config, levels, ::navigateBackHome)
-                                GlyphRoute.VOLUME_PROGRESS -> VolumeProgressSheet(config, levels, ::navigateBackHome)
-                                GlyphRoute.SOUND_ROOM -> SoundRoomSheet(config, levels, ::requestMicAndNotif, ::navigateBackHome)
-                                GlyphRoute.SHAKE_PEEK -> ShakePeekSheet(config, levels, ::navigateBackHome)
-                                GlyphRoute.LEVEL_TUNER -> LevelTunerSheet(levels, ::requestMicAndNotif, ::navigateBackHome)
-                                GlyphRoute.FOCUS_BREATH -> FocusBreathSheet(levels, ::navigateBackHome)
-                                GlyphRoute.METRONOME_DB -> MetronomeDbSheet(config, levels, ::requestMicAndNotif, ::navigateBackHome)
-                                GlyphRoute.ARCADE -> ArcadeSheet(config, levels, ::navigateBackHome)
-                                GlyphRoute.COMPOSER -> ComposerSheet(levels, ::navigateBackHome)
+                                GlyphRoute.SETTINGS -> SettingsSheet(config, ::navigateBackHome)
+                                GlyphRoute.CHARGE_CEILING -> ChargeCeilingSheet(config, levels, hwLevels, ::navigateBackHome)
+                                GlyphRoute.LOW_BATTERY -> LowBatterySheet(config, levels, hwLevels, ::navigateBackHome)
+                                GlyphRoute.REVERSE_SHARE -> ReverseShareSheet(config, levels, hwLevels, ::navigateBackHome)
+                                GlyphRoute.VOLUME_PROGRESS -> VolumeProgressSheet(config, levels, hwLevels, ::navigateBackHome)
+                                GlyphRoute.SOUND_ROOM -> SoundRoomSheet(config, levels, hwLevels, ::requestMicAndNotif, ::navigateBackHome)
+                                GlyphRoute.SHAKE_PEEK -> ShakePeekSheet(config, levels, hwLevels, ::navigateBackHome)
+                                GlyphRoute.LEVEL_TUNER -> LevelTunerSheet(levels, hwLevels, ::requestMicAndNotif, ::navigateBackHome)
+                                GlyphRoute.FOCUS_BREATH -> FocusBreathSheet(config, levels, hwLevels, ::navigateBackHome)
+                                GlyphRoute.METRONOME_DB -> MetronomeDbSheet(config, levels, hwLevels, ::requestMicAndNotif, ::navigateBackHome)
+                                GlyphRoute.ARCADE -> ArcadeSheet(config, levels, hwLevels, ::navigateBackHome)
+                                GlyphRoute.COMPOSER -> ComposerSheet(config, levels, hwLevels, ::navigateBackHome)
                             }
                         }
                     }
@@ -164,7 +166,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        // Backgrounding non-service interactive modes guarantees immediate turnOff() + zero ghost loops
         val cur = GlyphEngine.owner.value
         val isServiceOwned = cur == GlyphOwner.CHARGE ||
             cur == GlyphOwner.REVERSE_SHARE ||

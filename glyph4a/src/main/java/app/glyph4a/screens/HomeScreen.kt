@@ -38,6 +38,7 @@ import java.util.Locale
 
 enum class GlyphRoute {
     HOME,
+    SETTINGS,
     CHARGE_CEILING,
     LOW_BATTERY,
     REVERSE_SHARE,
@@ -162,19 +163,43 @@ fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Spacer(Modifier.height(2.dp))
-        Text(
-            text = "Glyph (4a)",
-            color = GlyphTokens.Ink,
-            fontFamily = GeistSans,
-            fontWeight = FontWeight.Medium,
-            fontSize = 28.sp,
-            letterSpacing = (-0.6).sp,
-        )
-        Text(
-            text = "DEVICE_25111 · 6-Zone Precision Matrix",
-            color = GlyphTokens.Muted,
-            style = MonoTelemetryStyle.copy(fontSize = 11.sp),
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Glyph (4a)",
+                    color = GlyphTokens.Ink,
+                    fontFamily = GeistSans,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 28.sp,
+                    letterSpacing = (-0.6).sp,
+                )
+                Text(
+                    text = "DEVICE_25111 · 6-Zone Precision Matrix",
+                    color = GlyphTokens.Muted,
+                    style = MonoTelemetryStyle.copy(fontSize = 11.sp),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(GlyphTokens.Card)
+                    .border(1.dp, GlyphTokens.Hairline, CircleShape)
+                    .clickable { onOpen(GlyphRoute.SETTINGS) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = GlyphIcons.Settings,
+                    contentDescription = "Settings",
+                    tint = GlyphTokens.Ink,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+        }
 
         Spacer(Modifier.height(4.dp))
         SectionLabel("Power")

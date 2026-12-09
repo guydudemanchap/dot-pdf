@@ -48,6 +48,7 @@ import app.glyph4a.hardware.HardwareLink
 @Composable
 fun PersistentHardwareBar(
     levels: IntArray,
+    hwLevels: IntArray = GlyphMath.levelsToHw(levels),
     owner: GlyphOwner,
     statusText: String,
     hardwareLink: HardwareLink,
@@ -73,19 +74,19 @@ fun PersistentHardwareBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Compact vertical 6-bar mini hardware twin (A1 top .. A6 bottom)
+            // Compact vertical 6-bar mini hardware twin (A1 top .. A6 bottom, smooth 12-bit phosphor melt)
             Column(
                 verticalArrangement = Arrangement.spacedBy(2.5.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 for (i in 0 until GlyphMath.ZONES) {
-                    val lv = levels.getOrNull(i) ?: 0
+                    val hw = hwLevels.getOrNull(i) ?: 0
                     Box(
                         modifier = Modifier
                             .width(12.dp)
                             .height(4.dp)
                             .clip(RoundedCornerShape(1.5.dp))
-                            .background(GlyphTokens.ledColor(lv)),
+                            .background(GlyphTokens.ledColorHw(hw)),
                     )
                 }
             }
@@ -202,6 +203,7 @@ fun HardwareTwinHero(
     levels: IntArray,
     subtitle: String,
     modifier: Modifier = Modifier,
+    hwLevels: IntArray = GlyphMath.levelsToHw(levels),
 ) {
     SwissCard(modifier = modifier) {
         Row(
@@ -231,7 +233,7 @@ fun HardwareTwinHero(
                 )
             }
             Spacer(Modifier.width(12.dp))
-            // Vertical 6-zone LED twin (A1 top .. A6 bottom)
+            // Vertical 6-zone LED twin (A1 top .. A6 bottom, 12-bit smooth phosphor melt)
             Column(
                 modifier = Modifier
                     .clip(RoundedCornerShape(16.dp))
@@ -242,6 +244,7 @@ fun HardwareTwinHero(
             ) {
                 for (i in 0 until GlyphMath.ZONES) {
                     val lv = (levels.getOrNull(i) ?: 0).coerceIn(0, 5)
+                    val hw = (hwLevels.getOrNull(i) ?: 0).coerceIn(0, 4000)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -256,7 +259,7 @@ fun HardwareTwinHero(
                                 .width(34.dp)
                                 .height(8.dp)
                                 .clip(RoundedCornerShape(3.dp))
-                                .background(GlyphTokens.ledColor(lv)),
+                                .background(GlyphTokens.ledColorHw(hw)),
                         )
                         Text(
                             text = "L$lv",

@@ -22,7 +22,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,8 +33,10 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import app.glyph4a.core.GlyphMath
 import app.glyph4a.core.GlyphPatterns
+import app.glyph4a.core.GlyphStep
 import app.glyph4a.core.ShakePeekStyle
 import app.glyph4a.core.SoundMapping
+import app.glyph4a.data.EventSlot
 import app.glyph4a.data.GlyphConfig
 import app.glyph4a.data.GlyphPrefs
 import app.glyph4a.hardware.GlyphAudio
@@ -46,6 +47,7 @@ import app.glyph4a.hardware.HapticCue
 import app.glyph4a.service.GlyphMonitorService
 import app.glyph4a.service.GlyphProgressListenerService
 import app.glyph4a.ui.ChoiceChipsRow
+import app.glyph4a.ui.EventTuningCard
 import app.glyph4a.ui.GeistSans
 import app.glyph4a.ui.GlyphIcons
 import app.glyph4a.ui.GlyphTokens
@@ -74,6 +76,7 @@ import kotlin.math.sqrt
 fun VolumeProgressSheet(
     config: GlyphConfig,
     levels: IntArray,
+    hwLevels: IntArray,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -98,12 +101,13 @@ fun VolumeProgressSheet(
     ) {
         SheetHeader(
             title = "Volume & Live Progress",
-            subtitle = "30-step hardware volume mirror (2 levels per click, never an end-chime) and numeric progress bar mirroring.",
+            subtitle = "30-step hardware volume mirror (2 levels per click, zero end-chime) and numeric progress bar mirroring.",
             onBack = onBack,
         )
 
         HardwareTwinHero(
             levels = levels,
+            hwLevels = hwLevels,
             subtitle = liveProgress?.let { "${it.title} · ${it.pct}%" } ?: "Vol $testVol/15 · 2 levels/click",
         )
 
@@ -111,7 +115,7 @@ fun VolumeProgressSheet(
         SwissCard {
             SwissSwitchRow(
                 title = "Volume Mirror",
-                subtitle = "Observes real Android media volume. Zero end-chime at 0% or 100%.",
+                subtitle = "Observes real Android media volume. Never plays an end-chime at 0% or 100%.",
                 checked = config.volumeMirrorEnabled,
                 onCheckedChange = { enabled ->
                     GlyphPrefs.update { it.copy(volumeMirrorEnabled = enabled) }
@@ -121,7 +125,7 @@ fun VolumeProgressSheet(
             Spacer(Modifier.height(10.dp))
             SwissSwitchRow(
                 title = "14 ms Mechanical Tick",
-                subtitle = "Optional subtle dry click on each volume step (never an end-chime).",
+                subtitle = "Optional subtle dry click on each volume step (strictly zero end-chime).",
                 checked = config.volumeMechanicalTick,
                 onCheckedChange = { tick -> GlyphPrefs.update { it.copy(volumeMechanicalTick = tick) } },
             )
@@ -176,10 +180,26 @@ fun VolumeProgressSheet(
                 onValueChange = { raw ->
                     val p = raw.roundToInt().coerceIn(0, 100)
                     demoProgress = p
-                    GlyphEngine.pushLiveFrame(GlyphOwner.PROGRESS, GlyphMath.linear30(p.toFloat()), "Progress · $p%")
+                    GlyphEngine.pushLiveFrame(GlyphOwner.PROGRESS, GlyphMath.linear30Clamped(p.toFloat()), "Progress · $p%")
                 },
             )
         }
+
+        SectionLabel("Progress Complete Chime & Tuning")
+        EventTuningCard(
+            slot = EventSlot.PROGRESS_COMPLETE,
+            config = config,
+            liveTestLabel = "Test 100% Progress Complete",
+            onLiveTest = {
+                GlyphEngine.playEventSequence(
+                    owner = GlyphOwner.PROGRESS,
+                    label = "Progress · Done",
+                    steps = GlyphPatterns.completionBloomSequence(),
+                    slot = EventSlot.PROGRESS_COMPLETE,
+                    force = true,
+                )
+            },
+        )
 
         Spacer(Modifier.height(24.dp))
     }
@@ -197,6 +217,7 @@ private enum class SoundInputMode(val label: String) {
 fun SoundRoomSheet(
     config: GlyphConfig,
     levels: IntArray,
+    hwLevels: IntArray,
     onRequestMicPermission: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -250,11 +271,7 @@ fun SoundRoomSheet(
                     val sens = 0.6f + cfg.soundSensitivity * 2.2f
                     val now = SystemClock.elapsedRealtime()
                     val t = (now - start) / 1000f
-                    var l = 0f
-                    var r = 0f
-                    var bass = 0f
-                    var mid = 0f
-                    var high = 0f
+                    var l = 0f; var r = 0f; var bass = 0f; var mid = 0f; var high = 0f
 
                     when {
                         selectedMode == SoundInputMode.MEDIA_VU && visualizer != null -> {
@@ -273,16 +290,15 @@ fun SoundRoomSheet(
                                 bass = (bSum / 7f * sens).coerceIn(0f, 1f)
                                 mid = (mSum / 24f * sens).coerceIn(0f, 1f)
                                 high = (hSum / 96f * sens * 1.4f).coerceIn(0f, 1f)
-                                l = ((bass * 0.55f + mid * 0.45f)).coerceIn(0f, 1f)
-                                r = ((mid * 0.45f + high * 0.55f)).coerceIn(0f, 1f)
+                                l = (bass * 0.55f + mid * 0.45f).coerceIn(0f, 1f)
+                                r = (mid * 0.45f + high * 0.55f).coerceIn(0f, 1f)
                                 liveLabel = "Media VU live"
                             }
                         }
                         selectedMode == SoundInputMode.ROOM_MIC && recorder != null -> {
                             val read = recorder.read(pcmBuf, 0, pcmBuf.size)
                             if (read > 0) {
-                                var sumSq = 0.0
-                                var zcr = 0
+                                var sumSq = 0.0; var zcr = 0
                                 for (i in 0 until read) {
                                     val v = pcmBuf[i] / 32768.0
                                     sumSq += v * v
@@ -300,7 +316,6 @@ fun SoundRoomSheet(
                             }
                         }
                         else -> {
-                            // Deterministic 124 BPM visual Synth Beat (100% silent — zero audio output)
                             val beatPhase = (t * (124f / 60f)) % 1f
                             val kick = kotlin.math.exp(-beatPhase * 5.2f)
                             val hatPhase = (t * (248f / 60f) + 0.5f) % 1f
@@ -359,7 +374,7 @@ fun SoundRoomSheet(
             onBack = onBack,
         )
 
-        HardwareTwinHero(levels = levels, subtitle = liveLabel)
+        HardwareTwinHero(levels = levels, hwLevels = hwLevels, subtitle = liveLabel)
 
         SwissCard {
             Text(text = "Input source", color = GlyphTokens.Muted, fontFamily = GeistSans, fontSize = 12.sp)
@@ -401,7 +416,6 @@ fun SoundRoomSheet(
                 onSelectAndPreview = { m ->
                     GlyphPrefs.update { it.copy(soundMapping = m) }
                     if (!running) {
-                        // Single clean 1.6s silent beat preview
                         GlyphEngine.runExclusive(GlyphOwner.PREVIEW, "Preview · ${m.label}") {
                             val start = SystemClock.elapsedRealtime()
                             while (coroutineContext.isActive) {
@@ -429,6 +443,7 @@ fun SoundRoomSheet(
 fun ShakePeekSheet(
     config: GlyphConfig,
     levels: IntArray,
+    hwLevels: IntArray,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -439,12 +454,19 @@ fun ShakePeekSheet(
         onDispose { GlyphEngine.releaseIfOwner(GlyphOwner.SHAKE_PEEK) }
     }
 
-    fun previewShake(style: ShakePeekStyle) {
-        val seq = GlyphPatterns.shakePeekSequence(style, battery.pct, battery.tempC, config.shakeHoldMs.coerceAtMost(2000L))
-        GlyphEngine.playSequence(
+    fun previewShake(style: ShakePeekStyle = config.shakePeekStyle, ignoreCustom: Boolean = false) {
+        val custom = if (ignoreCustom) null else config.savedCustomSlotFor(EventSlot.SHAKE_PEEK)
+        val seq = if (custom != null) {
+            GlyphPatterns.composerSlotToSteps(custom, GlyphStep.Cue.SHAKE_PEEK)
+        } else {
+            GlyphPatterns.shakePeekSequence(style, battery.pct, battery.tempC, config.shakeHoldMs.coerceAtMost(2000L))
+        }
+        val title = custom?.let { "Custom · ${it.name}" } ?: "Shake · ${style.label}"
+        GlyphEngine.playEventSequence(
             owner = GlyphOwner.SHAKE_PEEK,
-            label = "Shake · ${style.label}",
+            label = title,
             steps = seq,
+            slot = EventSlot.SHAKE_PEEK,
             force = true,
         )
     }
@@ -457,12 +479,13 @@ fun ShakePeekSheet(
     ) {
         SheetHeader(
             title = "Shake Peek",
-            subtitle = "Face-down shake gesture that reveals battery & thermal telemetry on A1–A6 without waking the screen.",
+            subtitle = "Face-down shake gesture that reveals battery & thermal telemetry on A1–A6 with smooth phosphor melt.",
             onBack = onBack,
         )
 
         HardwareTwinHero(
             levels = levels,
+            hwLevels = hwLevels,
             subtitle = "Hold ${String.format(Locale.US, "%.1fs", config.shakeHoldMs / 1000f)} · Battery ${battery.pct}%",
         )
 
@@ -503,18 +526,20 @@ fun ShakePeekSheet(
                 labelOf = { it.label },
                 onSelectAndPreview = { style ->
                     GlyphPrefs.update { it.copy(shakePeekStyle = style) }
-                    previewShake(style)
+                    GlyphPrefs.updateTuning(EventSlot.SHAKE_PEEK) { it.copy(customPatternSlot = null) }
+                    previewShake(style, ignoreCustom = true)
                 },
             )
-            Spacer(Modifier.height(16.dp))
-            SwissButton(
-                text = "Test Shake Peek",
-                icon = GlyphIcons.Play,
-                primaryWhite = true,
-                onClick = { previewShake(config.shakePeekStyle) },
-                modifier = Modifier.fillMaxWidth(),
-            )
         }
+
+        SectionLabel("Shake Peek Sound, Custom Slot & Haptics")
+        EventTuningCard(
+            slot = EventSlot.SHAKE_PEEK,
+            config = config,
+            allowCustomComposerPattern = true,
+            liveTestLabel = "Test Shake Peek",
+            onLiveTest = { previewShake() },
+        )
 
         Spacer(Modifier.height(24.dp))
     }

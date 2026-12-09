@@ -35,8 +35,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import app.glyph4a.core.GlyphMath
+import app.glyph4a.core.GlyphPatterns
 import app.glyph4a.core.GuitarString
 import app.glyph4a.core.PitchCore
+import app.glyph4a.data.EventSlot
 import app.glyph4a.data.GlyphConfig
 import app.glyph4a.data.GlyphPrefs
 import app.glyph4a.hardware.GlyphAudio
@@ -45,6 +47,7 @@ import app.glyph4a.hardware.GlyphHaptics
 import app.glyph4a.hardware.GlyphOwner
 import app.glyph4a.hardware.HapticCue
 import app.glyph4a.ui.ChoiceChipsRow
+import app.glyph4a.ui.EventTuningCard
 import app.glyph4a.ui.GeistSans
 import app.glyph4a.ui.GlyphIcons
 import app.glyph4a.ui.GlyphTokens
@@ -52,6 +55,7 @@ import app.glyph4a.ui.HardwareTwinHero
 import app.glyph4a.ui.MonoTelemetryStyle
 import app.glyph4a.ui.SectionLabel
 import app.glyph4a.ui.SheetHeader
+import app.glyph4a.ui.SoundPickerRow
 import app.glyph4a.ui.SwissButton
 import app.glyph4a.ui.SwissCard
 import app.glyph4a.ui.SwissSliderRow
@@ -75,27 +79,25 @@ private enum class PrecisionTab(val label: String) {
 @Composable
 fun LevelTunerSheet(
     levels: IntArray,
+    hwLevels: IntArray,
     onRequestMicPermission: () -> Unit,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
     var tab by remember { mutableStateOf(PrecisionTab.LEVEL) }
 
-    // Level state
     var levelActive by remember { mutableStateOf(false) }
     var tiltDeg by remember { mutableFloatStateOf(0f) }
     var levelLocked by remember { mutableStateOf(true) }
 
-    // Tuner state
     var tunerActive by remember { mutableStateOf(false) }
-    var targetString by remember { mutableStateOf<GuitarString?>(null) } // null = Chromatic
+    var targetString by remember { mutableStateOf<GuitarString?>(null) }
     var detectedNote by remember { mutableStateOf("—") }
     var detectedCents by remember { mutableFloatStateOf(0f) }
     var detectedHz by remember { mutableFloatStateOf(0f) }
     var refTonePlaying by remember { mutableStateOf(false) }
     var refString by remember { mutableStateOf(GuitarString.A2) }
 
-    // Real accelerometer listener when Level is active
     DisposableEffect(levelActive, tab) {
         if (!levelActive || tab != PrecisionTab.LEVEL) {
             return@DisposableEffect onDispose {}
@@ -195,12 +197,13 @@ fun LevelTunerSheet(
     ) {
         SheetHeader(
             title = "Level & Tuner",
-            subtitle = "Bipolar signed meter (-15..+15) locking center bars A3+A4 at L5 within ±0.5° or ±2¢.",
+            subtitle = "Bipolar signed meter (-15..+15) locking center bars A3+A4 at L5 within ±0.5° or ±2¢ with X-axis lock haptic.",
             onBack = onBack,
         )
 
         HardwareTwinHero(
             levels = levels,
+            hwLevels = hwLevels,
             subtitle = if (tab == PrecisionTab.LEVEL) {
                 if (levelLocked) "Locked ±0.5° · A3+A4 L5" else String.format(Locale.US, "Tilt %+.1f°", tiltDeg)
             } else {
@@ -256,9 +259,11 @@ fun LevelTunerSheet(
                     valueRange = -20f..20f,
                     onValueChange = { deg ->
                         levelActive = false
+                        val wasLocked = levelLocked
                         tiltDeg = deg
                         val res = GlyphMath.bipolar(deg, maxAbs = 20f, deadband = 0.5f)
                         levelLocked = res.locked
+                        if (res.locked && !wasLocked) GlyphHaptics.play(HapticCue.LOCK)
                         GlyphEngine.pushLiveFrame(GlyphOwner.LEVEL_TUNER, res.levels, "Level · ${String.format(Locale.US, "%+.1f°", deg)}")
                     },
                 )
@@ -347,7 +352,9 @@ private enum class BreathMode(val label: String, val inhale: Float, val holdIn: 
 
 @Composable
 fun FocusBreathSheet(
+    config: GlyphConfig,
     levels: IntArray,
+    hwLevels: IntArray,
     onBack: () -> Unit,
 ) {
     var breathMode by remember { mutableStateOf(BreathMode.BOX_4444) }
@@ -367,6 +374,7 @@ fun FocusBreathSheet(
     fun startBreath(mode: BreathMode) {
         pomoRunning = false
         breathRunning = true
+        val capPct = config.tuningFor(EventSlot.FOCUS_COMPLETE).brightnessCapPct
         GlyphEngine.runExclusive(GlyphOwner.FOCUS, "Breath · ${mode.label}") {
             val total = mode.inhale + mode.holdIn + mode.exhale + mode.holdOut
             val start = SystemClock.elapsedRealtime()
@@ -381,7 +389,7 @@ fun FocusBreathSheet(
                     }
                     t < mode.inhale + mode.holdIn -> {
                         breathCue = "Hold · ${String.format(Locale.US, "%.1fs", mode.inhale + mode.holdIn - t)}"
-                        frame = GlyphMath.full(3) // Calm dim L3 hold across all 6 bars
+                        frame = GlyphMath.full(3)
                     }
                     t < mode.inhale + mode.holdIn + mode.exhale -> {
                         val u = (t - mode.inhale - mode.holdIn) / mode.exhale
@@ -393,7 +401,7 @@ fun FocusBreathSheet(
                         frame = GlyphMath.zero()
                     }
                 }
-                GlyphEngine.pushLiveFrame(GlyphOwner.FOCUS, frame, "Breath · $breathCue")
+                GlyphEngine.pushLiveFrame(GlyphOwner.FOCUS, frame, "Breath · $breathCue", eventCapPct = capPct)
                 delay(55L)
             }
         }
@@ -404,19 +412,26 @@ fun FocusBreathSheet(
         pomoRunning = true
         val totalSec = pomoMinutes * 60
         if (pomoRemainingSec <= 0 || pomoRemainingSec > totalSec) pomoRemainingSec = totalSec
+        val capPct = config.tuningFor(EventSlot.FOCUS_COMPLETE).brightnessCapPct
         GlyphEngine.runExclusive(GlyphOwner.FOCUS, "Pomodoro · ${pomoMinutes}m") {
             while (coroutineContext.isActive && pomoRunning && pomoRemainingSec > 0) {
                 val pct = (pomoRemainingSec.toFloat() / totalSec) * 100f
                 val mm = pomoRemainingSec / 60
                 val ss = pomoRemainingSec % 60
                 val clock = String.format(Locale.US, "%02d:%02d", mm, ss)
-                GlyphEngine.pushLiveFrame(GlyphOwner.FOCUS, GlyphMath.linear30(pct, topDown = false), "Focus · $clock")
+                GlyphEngine.pushLiveFrame(GlyphOwner.FOCUS, GlyphMath.linear30Clamped(pct), "Focus · $clock", eventCapPct = capPct)
                 delay(1000L)
                 pomoRemainingSec = (pomoRemainingSec - 1).coerceAtLeast(0)
             }
             if (pomoRemainingSec == 0 && pomoRunning) {
                 pomoRunning = false
-                GlyphHaptics.play(HapticCue.LOCK)
+                GlyphEngine.playEventSequence(
+                    owner = GlyphOwner.FOCUS,
+                    label = "Focus Complete",
+                    steps = GlyphPatterns.completionBloomSequence(),
+                    slot = EventSlot.FOCUS_COMPLETE,
+                    force = true,
+                )
             }
         }
     }
@@ -433,12 +448,13 @@ fun FocusBreathSheet(
     ) {
         SheetHeader(
             title = "Focus & Breath",
-            subtitle = "Zero-audio peripheral breath pacer and 30-step Pomodoro desk drain.",
+            subtitle = "Zero-audio peripheral breath pacer and 30-step Pomodoro desk drain with customizable completion bloom.",
             onBack = onBack,
         )
 
         HardwareTwinHero(
             levels = levels,
+            hwLevels = hwLevels,
             subtitle = if (breathRunning) breathCue else if (pomoRunning) String.format(Locale.US, "Focus %02d:%02d", pomoRemainingSec / 60, pomoRemainingSec % 60) else "Idle · Silent",
         )
 
@@ -454,11 +470,7 @@ fun FocusBreathSheet(
                 },
             )
             Spacer(Modifier.height(10.dp))
-            Text(
-                text = breathCue,
-                color = GlyphTokens.Muted,
-                style = MonoTelemetryStyle.copy(fontSize = 13.sp),
-            )
+            Text(text = breathCue, color = GlyphTokens.Muted, style = MonoTelemetryStyle.copy(fontSize = 13.sp))
             Spacer(Modifier.height(14.dp))
             SwissButton(
                 text = if (breathRunning) "Stop Breath Pacer" else "Start ${breathMode.label}",
@@ -519,6 +531,22 @@ fun FocusBreathSheet(
             }
         }
 
+        SectionLabel("Focus Complete Sound & Tuning")
+        EventTuningCard(
+            slot = EventSlot.FOCUS_COMPLETE,
+            config = config,
+            liveTestLabel = "Test Focus Complete",
+            onLiveTest = {
+                GlyphEngine.playEventSequence(
+                    owner = GlyphOwner.FOCUS,
+                    label = "Focus Complete",
+                    steps = GlyphPatterns.completionBloomSequence(),
+                    slot = EventSlot.FOCUS_COMPLETE,
+                    force = true,
+                )
+            },
+        )
+
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -529,6 +557,7 @@ fun FocusBreathSheet(
 fun MetronomeDbSheet(
     config: GlyphConfig,
     levels: IntArray,
+    hwLevels: IntArray,
     onRequestMicPermission: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -552,22 +581,29 @@ fun MetronomeDbSheet(
             var beatIdx = 0
             while (coroutineContext.isActive && metroRunning) {
                 val cfg = GlyphPrefs.config.value
+                val tuning = cfg.tuningFor(EventSlot.METRONOME)
                 val periodMs = (60_000.0 / cfg.metronomeBpm.coerceIn(40, 200)).toLong()
                 val isDownbeat = beatIdx % cfg.metronomeBeats == 0
                 currentBeat = (beatIdx % cfg.metronomeBeats) + 1
 
-                // A1 downbeat at L5, A6 off-beat at L4
                 val flash = if (isDownbeat) intArrayOf(5, 2, 0, 0, 0, 0) else intArrayOf(0, 0, 0, 0, 1, 4)
                 val decay = if (isDownbeat) intArrayOf(2, 0, 0, 0, 0, 0) else intArrayOf(0, 0, 0, 0, 0, 1)
-                GlyphEngine.pushLiveFrame(GlyphOwner.METRONOME_DB, flash, "Beat $currentBeat/${cfg.metronomeBeats} · ${cfg.metronomeBpm} BPM")
-                GlyphHaptics.play(if (isDownbeat) HapticCue.CLICK else HapticCue.TICK)
-                if (cfg.metronomeClick) GlyphAudio.playMetronomeClick(accent = isDownbeat)
+                GlyphEngine.pushLiveFrame(
+                    GlyphOwner.METRONOME_DB,
+                    flash,
+                    "Beat $currentBeat/${cfg.metronomeBeats} · ${cfg.metronomeBpm} BPM",
+                    eventCapPct = tuning.brightnessCapPct,
+                )
+                GlyphHaptics.play(if (isDownbeat) HapticCue.CLICK else HapticCue.TICK, tuning.hapticPunch)
+                if (cfg.metronomeClick) {
+                    GlyphAudio.playMetronomeClick(accent = isDownbeat, slot = cfg.soundFor(EventSlot.METRONOME))
+                }
 
                 val flashMs = (periodMs * 0.22).toLong().coerceIn(45L, 120L)
                 val decayMs = (periodMs * 0.14).toLong().coerceIn(30L, 80L)
                 delay(flashMs)
                 if (!metroRunning) break
-                GlyphEngine.pushLiveFrame(GlyphOwner.METRONOME_DB, decay, "Beat $currentBeat/${cfg.metronomeBeats} · ${cfg.metronomeBpm} BPM")
+                GlyphEngine.pushLiveFrame(GlyphOwner.METRONOME_DB, decay, "Beat $currentBeat/${cfg.metronomeBeats} · ${cfg.metronomeBpm} BPM", eventCapPct = tuning.brightnessCapPct)
                 delay(decayMs)
                 if (!metroRunning) break
                 GlyphEngine.pushLiveFrame(GlyphOwner.METRONOME_DB, GlyphMath.zero(), "Metronome · ${cfg.metronomeBpm} BPM")
@@ -607,7 +643,6 @@ fun MetronomeDbSheet(
                         val spl = (20.0 * log10(rms) + 94.0).toFloat().coerceIn(25f, 110f)
                         liveDb = liveDb * 0.65f + spl * 0.35f
                         val thresh = GlyphPrefs.config.value.dbGuardThreshold.toFloat()
-                        // Strictly dark below threshold; climbs A6 -> A1 above threshold
                         val frame = if (liveDb < thresh) {
                             GlyphMath.zero()
                         } else {
@@ -644,6 +679,7 @@ fun MetronomeDbSheet(
 
         HardwareTwinHero(
             levels = levels,
+            hwLevels = hwLevels,
             subtitle = when {
                 metroRunning -> "Beat $currentBeat/${config.metronomeBeats} · ${config.metronomeBpm} BPM"
                 dbRunning -> "${liveDb.roundToInt()} dB · Guard ≥ ${config.dbGuardThreshold} dB"
@@ -674,6 +710,8 @@ fun MetronomeDbSheet(
                 checked = config.metronomeClick,
                 onCheckedChange = { c -> GlyphPrefs.update { it.copy(metronomeClick = c) } },
             )
+            Spacer(Modifier.height(10.dp))
+            SoundPickerRow(slot = EventSlot.METRONOME, sound = config.soundFor(EventSlot.METRONOME))
             Spacer(Modifier.height(14.dp))
             SwissButton(
                 text = if (metroRunning) "Stop Metronome" else "Start Metronome",

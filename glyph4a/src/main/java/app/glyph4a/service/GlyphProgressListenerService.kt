@@ -4,6 +4,8 @@ import android.app.Notification
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import app.glyph4a.core.GlyphMath
+import app.glyph4a.core.GlyphPatterns
+import app.glyph4a.data.EventSlot
 import app.glyph4a.data.GlyphPrefs
 import app.glyph4a.hardware.GlyphEngine
 import app.glyph4a.hardware.GlyphOwner
@@ -19,8 +21,12 @@ data class LiveProgressSnapshot(
  * Progress-only NotificationListenerService (deliveries, downloads, timers).
  * Strictly honors the no-VIP-bar rule: mirrors ONLY numeric `EXTRA_PROGRESS` notifications via
  * 30-step linear math — zero per-contact or per-app bar assignment.
+ * Fires `EventSlot.PROGRESS_COMPLETE` once upon transitioning from `<100%` to `100%`.
  */
 class GlyphProgressListenerService : NotificationListenerService() {
+
+    private var lastTitle: String? = null
+    private var lastPct: Int = -1
 
     override fun onListenerConnected() {
         super.onListenerConnected()
@@ -31,6 +37,8 @@ class GlyphProgressListenerService : NotificationListenerService() {
     override fun onListenerDisconnected() {
         _connected.value = false
         _progress.value = null
+        lastTitle = null
+        lastPct = -1
         GlyphEngine.releaseIfOwner(GlyphOwner.PROGRESS)
         super.onListenerDisconnected()
     }
@@ -59,14 +67,31 @@ class GlyphProgressListenerService : NotificationListenerService() {
             }
         }
         _progress.value = found
-        if (GlyphPrefs.config.value.progressMirrorEnabled) {
+        val cfg = GlyphPrefs.config.value
+        if (cfg.progressMirrorEnabled) {
             if (found != null) {
-                GlyphEngine.pushLiveFrame(
-                    GlyphOwner.PROGRESS,
-                    GlyphMath.linear30(found.pct.toFloat()),
-                    "${found.title} · ${found.pct}%",
-                )
+                val reachedComplete = found.pct >= 100 && lastPct in 0..99 && lastTitle == found.title
+                lastTitle = found.title
+                lastPct = found.pct
+                if (reachedComplete) {
+                    GlyphEngine.playEventSequence(
+                        owner = GlyphOwner.PROGRESS,
+                        label = "${found.title} · Done",
+                        steps = GlyphPatterns.completionBloomSequence(),
+                        slot = EventSlot.PROGRESS_COMPLETE,
+                        force = false,
+                    )
+                } else {
+                    GlyphEngine.pushLiveFrame(
+                        owner = GlyphOwner.PROGRESS,
+                        levels = GlyphMath.linear30Clamped(found.pct.toFloat()),
+                        label = "${found.title} · ${found.pct}%",
+                        eventCapPct = cfg.tuningFor(EventSlot.PROGRESS_COMPLETE).brightnessCapPct,
+                    )
+                }
             } else {
+                lastTitle = null
+                lastPct = -1
                 GlyphEngine.releaseIfOwner(GlyphOwner.PROGRESS)
             }
         }
