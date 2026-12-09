@@ -19,23 +19,30 @@ android {
         versionName = "1.0.$buildNumber"
     }
 
+    // The signing key comes from GitHub's secret storage (DOT_KEYSTORE_BASE64 and DOT_KEYSTORE_PASSWORD),
+    // decoded by the workflow into the file named by DOT_KEYSTORE. Until those secrets exist, the old
+    // key file in keystore/ is used, so builds keep working; it will be removed once they do.
+    val keyPath = System.getenv("DOT_KEYSTORE")?.takeIf { it.isNotEmpty() }
+    val keyFile = keyPath?.let { file(it) } ?: rootProject.file("keystore/dotpdf.jks").takeIf { it.exists() }
+    val keyPassword = System.getenv("DOT_KEYSTORE_PASSWORD")?.takeIf { it.isNotEmpty() } ?: "dotpdf-release"
     signingConfigs {
         create("personal") {
-            // Personal signing key kept in this private repo so every build installs as an update.
-            storeFile = rootProject.file("keystore/dotpdf.jks")
-            storePassword = "dotpdf-release"
-            keyAlias = "dotpdf"
-            keyPassword = "dotpdf-release"
+            if (keyFile != null) {
+                storeFile = keyFile
+                storePassword = keyPassword
+                keyAlias = "dotpdf"
+                this.keyPassword = keyPassword
+            }
         }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("personal")
+            signingConfig = if (keyFile != null) signingConfigs.getByName("personal") else null
         }
         debug {
-            signingConfig = signingConfigs.getByName("personal")
+            if (keyFile != null) signingConfig = signingConfigs.getByName("personal")
         }
     }
 

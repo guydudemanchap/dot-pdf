@@ -20,6 +20,8 @@ enum class ToolId(val title: String) {
     TUNER("Tuner"),
     CONVERTER("Converter"),
     GPS("GPS"),
+    TRAIL("Trail"),
+    SUN("Sun"),
     SOUND("Sound"),
     LIGHT("Light"),
     COUNTER("Counter"),
@@ -98,6 +100,8 @@ object Settings {
     val compassTarget = MutableStateFlow(-1)
     val trueNorth = MutableStateFlow(false)
     val rulerInches = MutableStateFlow(false)
+    /** The Morse box takes taps on a key instead of typing. */
+    val morseTap = MutableStateFlow(false)
     val rulerScale = MutableStateFlow(1f)
     val soundOffset = MutableStateFlow(0f)
     val tunerInstrument = MutableStateFlow(Instrument.CHROMATIC)
@@ -166,6 +170,7 @@ object Settings {
         compassTarget.value = p.getInt("compassTarget", -1)
         trueNorth.value = p.getBoolean("trueNorth", false)
         rulerInches.value = p.getBoolean("rulerInches", false)
+        morseTap.value = p.getBoolean("morseTap", false)
         rulerScale.value = p.getFloat("rulerScale", 1f)
         soundOffset.value = p.getFloat("soundOffset", 0f)
         tunerInstrument.value = enumOr(p.getString("tu.instrument", null), Instrument.CHROMATIC)
@@ -240,6 +245,11 @@ object Settings {
     fun setTrueNorth(v: Boolean) {
         trueNorth.value = v
         edit { putBoolean("trueNorth", v) }
+    }
+
+    fun setMorseTap(v: Boolean) {
+        morseTap.value = v
+        edit { putBoolean("morseTap", v) }
     }
 
     fun setRulerInches(v: Boolean) {

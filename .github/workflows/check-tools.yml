@@ -1,0 +1,149 @@
+name: Check a branch
+
+# Runs on every branch that isn't main: compiles both apps, runs the unit tests, then puts
+# Dot Tools on an emulator and drives it. Nothing is released. Screenshots land on the qa-pr branch.
+on:
+  push:
+    branches-ignore: [main, qa, qa-pr, test-build]
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Signing key from GitHub secrets
+        env:
+          KEY_B64: ${{ secrets.DOT_KEYSTORE_BASE64 }}
+          KEY_PASSWORD: ${{ secrets.DOT_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEY_B64" ]; then
+            echo "$KEY_B64" | base64 -d > "$RUNNER_TEMP/dot.jks"
+            echo "DOT_KEYSTORE=$RUNNER_TEMP/dot.jks" >> "$GITHUB_ENV"
+            echo "DOT_KEYSTORE_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "Signing with the key from GitHub secrets"
+          else
+            echo "::warning::No DOT_KEYSTORE_BASE64 secret yet: signing with the old key file in the repo"
+          fi
+
+
+      - name: Unit tests, then compile both apps
+        run: ./gradlew --no-daemon --stacktrace :tools:testDebugUnitTest :tools:assembleDebug :app:assembleDebug
+
+      # Test builds to try on a phone before merging, numbered one above the latest release so
+      # they install over the released apps and the next release installs over them.
+      - name: Build test APKs
+        run: |
+          latest=$(gh api "repos/${{ github.repository }}/actions/workflows/build.yml/runs?per_page=1" --jq '.workflow_runs[0].run_number')
+          GITHUB_RUN_NUMBER=$((latest + 1)) ./gradlew --no-daemon --stacktrace :tools:assembleRelease :app:assembleRelease
+          cp tools/build/outputs/apk/release/tools-release.apk "DotTools-test-$((latest + 1)).apk"
+          cp app/build/outputs/apk/release/app-release.apk "DotPDF-test-$((latest + 1)).apk"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-apks
+          path: Dot*-test-*.apk
+
+      # The newest test APKs also sit on the test-build branch, easy to open from a phone.
+      - name: Put the test APKs on the test-build branch
+        run: |
+          mkdir handover && cp Dot*-test-*.apk handover/ && cd handover
+          git init -q
+          git config user.name "dot-qa"
+          git config user.email "dot-qa@users.noreply.github.com"
+          git checkout -q -b test-build
+          git add -A
+          git commit -q -m "Test build of ${{ github.ref_name }}"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" test-build
+
+
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Signing key from GitHub secrets
+        env:
+          KEY_B64: ${{ secrets.DOT_KEYSTORE_BASE64 }}
+          KEY_PASSWORD: ${{ secrets.DOT_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEY_B64" ]; then
+            echo "$KEY_B64" | base64 -d > "$RUNNER_TEMP/dot.jks"
+            echo "DOT_KEYSTORE=$RUNNER_TEMP/dot.jks" >> "$GITHUB_ENV"
+            echo "DOT_KEYSTORE_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "Signing with the key from GitHub secrets"
+          else
+            echo "::warning::No DOT_KEYSTORE_BASE64 secret yet: signing with the old key file in the repo"
+          fi
+
+
+      - name: Debug build
+        run: ./gradlew --no-daemon --stacktrace :tools:assembleDebug
+
+      - name: Free disk space for the emulator
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/share/boost \
+            /usr/local/lib/android/sdk/ndk /usr/local/share/powershell /opt/hostedtoolcache/CodeQL || true
+          sudo docker image prune --all --force >/dev/null 2>&1 || true
+          df -h /
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 4096M
+          disk-size: 2048M
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back emulated -no-snapshot
+          script: QUICK=${{ contains(github.event.head_commit.message, '[quick]') }} bash ci/tools-qa.sh
+
+      - name: Publish screenshots to the qa-pr branch
+        if: always()
+        run: |
+          [ -d qa ] || exit 0
+          cd qa
+          rm -f logcat.txt
+          git init -q
+          git config user.name "dot-qa"
+          git config user.email "dot-qa@users.noreply.github.com"
+          git checkout -q -b qa-pr
+          git add -A
+          git commit -q -m "QA run ${{ github.run_number }} of ${{ github.ref_name }}"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" qa-pr
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tools-qa-${{ github.run_number }}
+          path: qa/

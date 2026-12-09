@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -21,6 +22,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.dottools.data.Numerals
+import app.dottools.core.Sky
 import app.dottools.data.Rings
 import app.dottools.sensors.Sat
 import app.dottools.ui.DotoFamily
@@ -267,5 +269,218 @@ fun LuxScale(lux: Float, modifier: Modifier = Modifier, steps: Int = 30) {
             val on = i <= lit
             drawCircle(if (i == lit) p.accent else if (on) p.fg else p.dim, if (i == lit) 5.dp.toPx() else if (on) 2.6.dp.toPx() else 2.dp.toPx(), Offset(x, size.height / 2f))
         }
+    }
+}
+
+// ---------------------------------------------------------------- sun
+
+/**
+ * The sky seen from above: the horizon is the ring, straight up is the centre. [track] is the
+ * sun's path for today and the first [done] points of it are already behind the sun.
+ * With a [heading] the dial turns like the compass, so held flat the sun's dot points at the sun.
+ */
+@Composable
+fun SunDial(
+    heading: Float?,
+    track: List<Sky.Spot>,
+    done: Int,
+    sun: Sky.Spot,
+    moon: Sky.Spot?,
+    modifier: Modifier = Modifier,
+) {
+    val s = LocalStyle.current
+    val p = LocalPalette.current
+    val tm = rememberTextMeasurer()
+    val dots = s.numerals == Numerals.DOTS
+    Canvas(modifier.aspectRatio(1f)) {
+        val c = center
+        val u = size.minDimension / 320f
+        val r = size.minDimension / 2f - 26f * u
+        val turn = heading ?: 0f
+        val letter = TextStyle(
+            fontFamily = if (dots) DotoFamily else GeistFamily,
+            fontWeight = if (dots) FontWeight.Bold else FontWeight.Medium,
+            fontSize = (17f * u / density).sp,
+        )
+        fun place(spot: Sky.Spot): Offset =
+            polar(c, r * (90f - spot.altitude.toFloat().coerceIn(0f, 90f)) / 90f, spot.azimuth.toFloat())
+
+        if (heading != null) {
+            // Fixed: where you face. Inside the ring, so the letters outside it stay readable.
+            val tri = Path().apply {
+                moveTo(c.x - 6f * u, c.y - r + 24f * u)
+                lineTo(c.x + 6f * u, c.y - r + 24f * u)
+                lineTo(c.x, c.y - r + 12f * u)
+                close()
+            }
+            drawPath(tri, p.accent)
+        }
+        rotate(-turn, c) {
+            ring(c, r, 72, s.rings, p.dim, 3f * u)
+            // Halfway up the sky.
+            ring(c, r * 0.5f, 36, s.rings, p.dim.copy(alpha = 0.55f), 2.2f * u)
+            listOf("N" to 0f, "E" to 90f, "S" to 180f, "W" to 270f).forEach { (t, a) ->
+                label(tm, t, letter.copy(color = if (t == "N") p.accent else p.muted), polar(c, r + 15f * u, a), upright = turn)
+            }
+            track.forEachIndexed { i, spot ->
+                drawCircle(if (i < done) p.accent else p.muted.copy(alpha = 0.55f), 1.9f * u, place(spot))
+            }
+            if (track.isNotEmpty()) {
+                drawCircle(p.fg, 4f * u, place(track.first()))
+                drawCircle(p.fg, 4f * u, place(track.last()))
+            }
+            if (moon != null && moon.altitude > 0.0) {
+                val m = place(moon)
+                drawCircle(p.bg, 6.5f * u, m)
+                drawCircle(p.fg, 6.5f * u, m, style = Stroke(2f * u))
+            }
+            if (sun.altitude > -0.83) {
+                val at = place(sun)
+                drawCircle(p.accent.copy(alpha = 0.2f), 17f * u, at)
+                drawCircle(p.accent, 8.5f * u, at)
+            }
+        }
+        drawCircle(p.muted, 2.5f * u, c)
+    }
+}
+
+/** The moon as it looks tonight. [lit] runs from 0 (new) to 1 (full). */
+@Composable
+fun MoonFace(lit: Float, waxing: Boolean, southern: Boolean, modifier: Modifier = Modifier) {
+    val p = LocalPalette.current
+    Canvas(modifier.aspectRatio(1f)) {
+        val c = center
+        val r = size.minDimension / 2f - 1.dp.toPx()
+        drawCircle(p.raise, r, c)
+        // Seen from the north the growing moon is lit on the right; from the south, on the left.
+        val litOnRight = waxing != southern
+        val k = (1f - 2f * lit.coerceIn(0f, 1f))
+        val half = r * kotlin.math.abs(k)
+        val shape = Path().apply {
+            moveTo(c.x, c.y - r)
+            arcTo(androidx.compose.ui.geometry.Rect(c.x - r, c.y - r, c.x + r, c.y + r), -90f, 180f, false)
+            if (half > 0.5f) {
+                arcTo(androidx.compose.ui.geometry.Rect(c.x - half, c.y - r, c.x + half, c.y + r), 90f, if (k > 0f) -180f else 180f, false)
+            }
+            close()
+        }
+        if (litOnRight) {
+            drawPath(shape, p.fg)
+        } else {
+            scale(-1f, 1f, c) { drawPath(shape, p.fg) }
+        }
+        drawCircle(p.line, r, c, style = Stroke(1.dp.toPx()))
+    }
+}
+
+// ---------------------------------------------------------------- trail
+
+/** A place to draw on the trail: metres east and north of wherever the drawing is centred. */
+class TrailMark(val east: Float, val north: Float, val name: String)
+
+/**
+ * The trail as a line of dots, north up, scaled to fit. No map underneath: just the shape of
+ * the walk, where it began, where you are, and the spots you saved, with a bar to judge distance.
+ */
+@Composable
+fun TrailPlot(
+    trail: List<Offset>,
+    here: Offset?,
+    heading: Float?,
+    spots: List<TrailMark>,
+    modifier: Modifier = Modifier,
+) {
+    val s = LocalStyle.current
+    val p = LocalPalette.current
+    val tm = rememberTextMeasurer()
+    val dots = s.numerals == Numerals.DOTS
+    Canvas(modifier) {
+        val u = 1.dp.toPx()
+        val pad = 34f * u
+        val all = trail + listOfNotNull(here) + spots.map { Offset(it.east, it.north) }
+        val minE = all.minOfOrNull { it.x } ?: 0f
+        val maxE = all.maxOfOrNull { it.x } ?: 0f
+        val minN = all.minOfOrNull { it.y } ?: 0f
+        val maxN = all.maxOfOrNull { it.y } ?: 0f
+        // Never zoom in closer than a 60 m window: standing still, GPS wobble would fill the screen.
+        val spanE = (maxE - minE).coerceAtLeast(60f)
+        val spanN = (maxN - minN).coerceAtLeast(60f)
+        val perMetre = min((size.width - 2 * pad) / spanE, (size.height - 2 * pad) / spanN)
+        val midE = (minE + maxE) / 2f
+        val midN = (minN + maxN) / 2f
+        fun at(m: Offset) = Offset(size.width / 2f + (m.x - midE) * perMetre, size.height / 2f - (m.y - midN) * perMetre)
+
+        val small = TextStyle(fontFamily = MonoFamily, fontWeight = FontWeight.Medium, fontSize = 9.5.sp, color = p.muted, letterSpacing = 1.2.sp)
+
+        // A faint field of dots, one every 16 dp, so the trail sits on something.
+        val gap = 16f * u
+        var gy = gap / 2f
+        while (gy < size.height) {
+            var gx = gap / 2f
+            while (gx < size.width) {
+                drawCircle(p.dim.copy(alpha = 0.45f), 0.8f * u, Offset(gx, gy))
+                gx += gap
+            }
+            gy += gap
+        }
+
+        // The trail, as evenly spaced dots however fast you walked.
+        if (trail.size == 1) drawCircle(p.accent, 2.4f * u, at(trail[0]))
+        var carry = 0f
+        val every = 7f * u
+        for (i in 1 until trail.size) {
+            val a = at(trail[i - 1])
+            val b = at(trail[i])
+            val dx = b.x - a.x
+            val dy = b.y - a.y
+            val len = kotlin.math.sqrt(dx * dx + dy * dy)
+            if (len <= 0f) continue
+            var t = carry
+            while (t <= len) {
+                drawCircle(p.accent, 2.2f * u, Offset(a.x + dx * t / len, a.y + dy * t / len))
+                t += every
+            }
+            carry = t - len
+        }
+
+        for (spot in spots) {
+            val pt = at(Offset(spot.east, spot.north))
+            drawCircle(p.bg, 4.5f * u, pt)
+            drawCircle(p.fg, 4.5f * u, pt, style = Stroke(1.6f * u))
+            label(tm, spot.name.uppercase().take(14), small.copy(color = p.fg), pt + Offset(0f, 13f * u))
+        }
+
+        trail.firstOrNull()?.let { first ->
+            val pt = at(first)
+            val h = 5.5f * u
+            drawRect(p.bg, topLeft = pt - Offset(h, h), size = androidx.compose.ui.geometry.Size(2 * h, 2 * h))
+            drawRect(p.fg, topLeft = pt - Offset(h, h), size = androidx.compose.ui.geometry.Size(2 * h, 2 * h), style = Stroke(1.8f * u))
+            label(tm, "START", small.copy(color = p.fg), pt - Offset(0f, 15f * u))
+        }
+
+        if (here != null) {
+            val pt = at(here)
+            drawCircle(p.accent.copy(alpha = 0.2f), 15f * u, pt)
+            if (heading != null) {
+                // A small wedge on the side you are facing.
+                val tip = polar(pt, 19f * u, heading)
+                val left = polar(pt, 10f * u, heading - 28f)
+                val right = polar(pt, 10f * u, heading + 28f)
+                drawPath(Path().apply { moveTo(tip.x, tip.y); lineTo(left.x, left.y); lineTo(right.x, right.y); close() }, p.accent)
+            }
+            drawCircle(p.accent, 6.5f * u, pt)
+        }
+
+        // North, and a bar a round number of metres long.
+        val north = TextStyle(fontFamily = if (dots) DotoFamily else GeistFamily, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = p.accent)
+        label(tm, "N", north, Offset(size.width - 16f * u, 16f * u))
+        val steps = listOf(10f, 20f, 50f, 100f, 200f, 500f, 1000f, 2000f, 5000f, 10000f, 20000f, 50000f)
+        val bar = steps.lastOrNull { it * perMetre <= size.width * 0.3f } ?: steps.first()
+        val barPx = bar * perMetre
+        val y = size.height - 14f * u
+        dottedLine(Offset(12f * u, y), Offset(12f * u + barPx, y), p.fg, 1.3f * u, 5f * u)
+        val text = if (bar >= 1000f) "${(bar / 1000f).roundToInt()} KM" else "${bar.roundToInt()} M"
+        val layout = tm.measure(text, small.copy(color = p.fg))
+        drawText(layout, topLeft = Offset(12f * u + barPx + 8f * u, y - layout.size.height / 2f))
     }
 }

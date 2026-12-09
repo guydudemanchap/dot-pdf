@@ -58,12 +58,22 @@ object Icons {
     val Power = line("power", "M12 3v8M7 6.3a7 7 0 1 0 10 0", width = 1.9f)
     val Arrow = line("arrow", "M12 20V4M6 10l6-6 6 6", width = 2f)
     val Hold = line("hold", "M8 5v14M16 5v14", width = 2f)
+    val Play = line("play", "M8 5l11 7-11 7z")
+    val Camera = line("camera", "M4 8h3l1.5-2.5h7L17 8h3v11H4zM12 10.5a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7z")
+    val Mic = line("mic", "M12 3.5a2.5 2.5 0 0 0-2.5 2.5v5a2.5 2.5 0 0 0 5 0V6A2.5 2.5 0 0 0 12 3.5zM6.5 11a5.5 5.5 0 0 0 11 0M12 16.5V20M9 20h6")
+    val Flip = line("flip", "M4 12a8 8 0 0 1 14-5.3M18 3v4h-4M20 12a8 8 0 0 1-14 5.3M6 21v-4h4")
+    val Doc = line("doc", "M6 3h8l4 4v14H6zM14 3v4h4")
+    val Note = line("note", "M5 4h14v16H5zM8 8h8M8 12h8M8 16h5")
+    val Sun = line("sun", "M3 17h18M6.5 17a5.5 5.5 0 0 1 11 0M12 5v3M4.6 9.6l2.1 2.1M19.4 9.6l-2.1 2.1")
+    val Trail = line("trail", "M6 20h0.01M7 15.5h0.01M10.5 12.5h0.01M14.5 12h0.01M17 8.5h0.01M17.5 4.5h0.01", width = 2.6f)
 
     fun of(id: ToolId): ImageVector = when (id) {
         ToolId.COMPASS -> Compass
         ToolId.LEVEL -> Level
         ToolId.TORCH -> Torch
         ToolId.GPS -> Gps
+        ToolId.TRAIL -> Trail
+        ToolId.SUN -> Sun
         ToolId.SOUND -> Sound
         ToolId.LIGHT -> Light
         ToolId.RULER -> Ruler

@@ -21,6 +21,14 @@ object Morse {
 
     fun code(c: Char): String? = table[c.uppercaseChar()]
 
+    private val back: Map<String, Char> by lazy { table.entries.associate { (k, v) -> v to k } }
+
+    /** ".-" → 'A'. Null for a pattern that isn't a letter, digit or sign. */
+    fun letter(code: String): Char? = back[code]
+
+    /** Letters and digits in order, for a reference chart. */
+    val chart: List<Pair<Char, String>> by lazy { (('A'..'Z') + ('0'..'9')).map { it to table.getValue(it) } }
+
     /** Upper-case, keep only what Morse can send, single spaces between words. */
     fun normalize(text: String): String =
         text.uppercase()

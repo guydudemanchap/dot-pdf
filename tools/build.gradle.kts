@@ -19,23 +19,30 @@ android {
         versionName = "1.0.$buildNumber"
     }
 
+    // The signing key comes from GitHub's secret storage (DOT_KEYSTORE_BASE64 and DOT_KEYSTORE_PASSWORD),
+    // decoded by the workflow into the file named by DOT_KEYSTORE. Until those secrets exist, the old
+    // key file in keystore/ is used, so builds keep working; it will be removed once they do.
+    val keyPath = System.getenv("DOT_KEYSTORE")?.takeIf { it.isNotEmpty() }
+    val keyFile = keyPath?.let { file(it) } ?: rootProject.file("keystore/dotpdf.jks").takeIf { it.exists() }
+    val keyPassword = System.getenv("DOT_KEYSTORE_PASSWORD")?.takeIf { it.isNotEmpty() } ?: "dotpdf-release"
     signingConfigs {
         create("personal") {
-            // Same personal key as Dot PDF, kept in this private repo.
-            storeFile = rootProject.file("keystore/dotpdf.jks")
-            storePassword = "dotpdf-release"
-            keyAlias = "dotpdf"
-            keyPassword = "dotpdf-release"
+            if (keyFile != null) {
+                storeFile = keyFile
+                storePassword = keyPassword
+                keyAlias = "dotpdf"
+                this.keyPassword = keyPassword
+            }
         }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("personal")
+            signingConfig = if (keyFile != null) signingConfigs.getByName("personal") else null
         }
         debug {
-            signingConfig = signingConfigs.getByName("personal")
+            if (keyFile != null) signingConfig = signingConfigs.getByName("personal")
         }
     }
 
@@ -67,6 +74,19 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.0")
     implementation("androidx.lifecycle:lifecycle-service:2.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    // Making sealed videos smaller: decode, resize and encode again, all on the phone.
+    implementation("androidx.media3:media3-transformer:1.8.0")
+    implementation("androidx.media3:media3-effect:1.8.0")
+    implementation("androidx.media3:media3-muxer:1.8.0")
+    implementation("androidx.media3:media3-exoplayer:1.8.0")
+    implementation("androidx.media3:media3-datasource:1.8.0")
+    implementation("androidx.media3:media3-common:1.8.0")
+
+    // The chamber's camera: photos go from the camera to memory to a sealed file.
+    val camerax = "1.4.2"
+    implementation("androidx.camera:camera-camera2:$camerax")
+    implementation("androidx.camera:camera-lifecycle:$camerax")
+    implementation("androidx.camera:camera-view:$camerax")
 
     testImplementation("junit:junit:4.13.2")
 }

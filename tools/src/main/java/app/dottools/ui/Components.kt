@@ -1,15 +1,21 @@
 package app.dottools.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -32,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -39,15 +46,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 val Corner = RoundedCornerShape(12.dp)
@@ -78,6 +89,7 @@ fun IconTap(icon: ImageVector, description: String, modifier: Modifier = Modifie
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DotButton(
     text: String,
@@ -86,6 +98,7 @@ fun DotButton(
     enabled: Boolean = true,
     icon: ImageVector? = null,
     touch: Touch = Touch.CLICK,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val p = LocalPalette.current
@@ -98,7 +111,15 @@ fun DotButton(
             .clip(SmallCorner)
             .background(if (primary) p.accent else p.raise)
             .border(1.dp, if (primary) p.accent else p.line, SmallCorner)
-            .clickable(enabled = enabled) {
+            .combinedClickable(
+                enabled = enabled,
+                onLongClick = onLongClick?.let { held ->
+                    {
+                        Haptics.play(view, Touch.PRESS)
+                        held()
+                    }
+                },
+            ) {
                 Haptics.play(view, touch)
                 onClick()
             }
@@ -264,5 +285,58 @@ fun ScreenHeader(title: String, onBack: () -> Unit, trailing: (@Composable () ->
         IconTap(Icons.Back, "Back", onClick = onBack)
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { Label(title, color = LocalPalette.current.fg, size = 12.sp) }
         if (trailing != null) trailing() else Spacer(Modifier.size(44.dp))
+    }
+}
+
+/**
+ * For things that can't be undone: nothing happens on a tap. Press and hold, the bar fills,
+ * and only when it is full does the action go through. Letting go early cancels.
+ */
+@Composable
+fun HoldButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onDone: () -> Unit) {
+    val p = LocalPalette.current
+    val view = LocalView.current
+    val scope = rememberCoroutineScope()
+    val done by rememberUpdatedState(onDone)
+    val fill = remember { Animatable(0f) }
+    Box(
+        modifier
+            .alpha(if (enabled) 1f else 0.4f)
+            .heightIn(min = 48.dp)
+            .clip(SmallCorner)
+            .background(p.raise)
+            .border(1.dp, p.line, SmallCorner)
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                onLongClick(label = text) {
+                    done()
+                    true
+                }
+            }
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                awaitEachGesture {
+                    awaitFirstDown().consume()
+                    Haptics.play(view, Touch.TICK)
+                    val job = scope.launch {
+                        fill.snapTo(0f)
+                        fill.animateTo(1f, tween(1100, easing = LinearEasing))
+                        Haptics.play(view, Touch.CONFIRM)
+                        done()
+                        fill.snapTo(0f)
+                    }
+                    waitForUpOrCancellation()
+                    if (job.isActive) {
+                        job.cancel()
+                        scope.launch { fill.animateTo(0f, tween(160)) }
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.matchParentSize()) {
+            drawRect(p.accent.copy(alpha = 0.28f), size = Size(size.width * fill.value, size.height))
+        }
+        Label(text, Modifier.padding(horizontal = 14.dp, vertical = 12.dp), color = p.fg)
     }
 }
