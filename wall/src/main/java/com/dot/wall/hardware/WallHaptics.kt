@@ -25,6 +25,14 @@ object WallHaptics {
     }
 
     @SuppressLint("WrongConstant")
+    fun detent(scale: Float = 0.28f, minIntervalMs: Long = 28L) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastTickMs < minIntervalMs) return
+        lastTickMs = now
+        playPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, scale.coerceIn(0.10f, 0.70f), fallbackMs = 5L)
+    }
+
+    @SuppressLint("WrongConstant")
     fun tick(scale: Float = 0.42f, minIntervalMs: Long = 52L) {
         val now = SystemClock.elapsedRealtime()
         if (now - lastTickMs < minIntervalMs) return

@@ -16,8 +16,8 @@ object WallColors {
     val Black = Color(0xFF000000)
     val Card = Color(0xFF0A0A0A)
     val Elevated = Color(0xFF141416)
-    val Hairline = Color(0x1FFFFFFF)       // 12% white hairline
-    val Divider = Color(0x14FFFFFF)        // 8% white internal divider
+    val Hairline = Color(0xFF1F1F1F)       // Crisp 1dp OLED hairline
+    val Divider = Color(0xFF161618)        // Subtle internal divider
     val White = Color(0xFFFFFFFF)
     val Secondary = Color(0xFF8E8E93)
     val Muted = Color(0xFF56565C)

@@ -4,7 +4,13 @@ import android.app.WallpaperManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -17,15 +23,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,6 +58,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -74,7 +80,9 @@ import com.dot.wall.data.WallPrefs
 import com.dot.wall.gl.DotWallGLView
 import com.dot.wall.hardware.WallHaptics
 import com.dot.wall.service.DotWallService
+import kotlinx.coroutines.delay
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private enum class WallTab(val label: String) {
@@ -90,13 +98,35 @@ fun DotWallScreen() {
     val cfg by WallPrefs.config.collectAsState()
 
     var selectedTab by remember { mutableStateOf(WallTab.MACHINES) }
-    var showNothingOverlay by remember { mutableStateOf(false) }
+    var showSafeGuides by remember { mutableStateOf(false) }
+    var fullScreenPreview by remember { mutableStateOf(false) }
     var driveHeld by remember { mutableStateOf(false) }
+    var isLiveOnHome by remember { mutableStateOf(isDotWallActiveOnHome(context)) }
 
     var liveRpm by remember { mutableFloatStateOf(0f) }
     var liveYawDeg by remember { mutableIntStateOf(0) }
     var livePitchDeg by remember { mutableIntStateOf(0) }
     var liveActive by remember { mutableStateOf(false) }
+
+    // Non-intrusive Nothing-style mono status toast inside preview bar
+    var toastMsg by remember { mutableStateOf<String?>(null) }
+    var toastSeq by remember { mutableIntStateOf(0) }
+    fun showToast(msg: String) {
+        toastMsg = msg
+        toastSeq++
+    }
+
+    LaunchedEffect(toastSeq) {
+        if (toastMsg != null) {
+            delay(1500L)
+            toastMsg = null
+        }
+    }
+
+    BackHandler(enabled = fullScreenPreview) {
+        WallHaptics.tick()
+        fullScreenPreview = false
+    }
 
     val glView = remember(context) {
         DotWallGLView(
@@ -122,7 +152,10 @@ fun DotWallScreen() {
     DisposableEffect(lifecycleOwner, glView) {
         val obs = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> glView.onResume()
+                Lifecycle.Event.ON_RESUME -> {
+                    glView.onResume()
+                    isLiveOnHome = isDotWallActiveOnHome(context)
+                }
                 Lifecycle.Event.ON_PAUSE -> {
                     glView.setDriveHeld(false)
                     driveHeld = false
@@ -139,42 +172,75 @@ fun DotWallScreen() {
         }
     }
 
+    val isFrozen = cfg.motionPolicy == MotionPolicy.LOCKED_STATIC
+
+    fun toggleFreeze() {
+        WallHaptics.click()
+        if (isFrozen) {
+            WallPrefs.update { it.copy(motionPolicy = MotionPolicy.INTERACT_ONLY) }
+            showToast("UNFROZEN · INTERACT ONLY")
+        } else {
+            glView.captureCurrentPose { angle, yaw, pitch ->
+                WallPrefs.update {
+                    it.copy(
+                        motionPolicy = MotionPolicy.LOCKED_STATIC,
+                        frozenAngle = angle,
+                        yaw = yaw,
+                        pitch = pitch,
+                    )
+                }
+                showToast("POSE LOCKED · 0 FPS")
+            }
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(WallColors.Black)
-            .statusBarsPadding()
-            .navigationBarsPadding(),
+            .then(
+                if (fullScreenPreview) Modifier else Modifier.statusBarsPadding().navigationBarsPadding(),
+            ),
     ) {
-        // ------------------------------------------------------------------ Live 3D OpenGL Preview
+        // ------------------------------------------------------------------ Live 3D OpenGL Viewport
+        // Single persistent AndroidView seamlessly expands to true 9:20 edge-to-edge full-screen preview
+        // with zero EGL context teardown or black flash.
+        val previewShape = if (fullScreenPreview) RoundedCornerShape(0.dp) else RoundedCornerShape(22.dp)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(0.43f)
-                .padding(horizontal = 12.dp, vertical = 8.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .background(WallColors.Black)
-                .border(1.dp, WallColors.Hairline, RoundedCornerShape(22.dp)),
+                .then(
+                    if (fullScreenPreview) {
+                        Modifier.fillMaxSize()
+                    } else {
+                        Modifier
+                            .weight(0.43f)
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .clip(previewShape)
+                            .border(1.dp, WallColors.Hairline, previewShape)
+                    },
+                )
+                .background(WallColors.Black),
         ) {
             AndroidView(
                 factory = { glView },
                 modifier = Modifier.fillMaxSize(),
             )
 
-            if (showNothingOverlay) {
-                NothingOsMockOverlay()
+            if (showSafeGuides) {
+                NothingSafeZoneOverlay(isFullScreen = fullScreenPreview)
             }
 
-            // Top telemetry bar
+            // Top HUD bar (respects status bar inset when in true 9:20 full-screen mode)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.TopCenter)
+                    .then(if (fullScreenPreview) Modifier.statusBarsPadding() else Modifier)
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val isFrozen = cfg.motionPolicy == MotionPolicy.LOCKED_STATIC
                 val statusText = when {
                     isFrozen -> "${cfg.machine.code} · FROZEN · 0 FPS"
                     liveActive -> String.format(Locale.US, "%s · %2.0f RPM · LIVE", cfg.machine.code, liveRpm)
@@ -186,252 +252,337 @@ fun DotWallScreen() {
                     frozenDot = isFrozen,
                 )
 
-                // Simulated Nothing OS clock & dock overlay toggle
-                Surface(
-                    shape = CircleShape,
-                    color = if (showNothingOverlay) WallColors.Elevated else Color(0xB8000000),
-                    border = BorderStroke(
-                        1.dp,
-                        if (showNothingOverlay) WallColors.White.copy(alpha = 0.35f) else WallColors.Hairline,
-                    ),
-                    modifier = Modifier.clickable {
-                        WallHaptics.tick()
-                        showNothingOverlay = !showNothingOverlay
-                    },
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    // Toggle Nothing OS Clock + Safe-Zone Guides overlay
+                    HudPillButton(
+                        label = "GUIDES",
+                        active = showSafeGuides,
+                        onClick = {
+                            WallHaptics.tick()
+                            showSafeGuides = !showSafeGuides
+                        },
+                    )
+                    // Toggle true 9:20 edge-to-edge Full-Screen Preview
+                    HudPillButton(
+                        label = if (fullScreenPreview) "EXIT" else "9:20",
+                        active = fullScreenPreview,
+                        accentWhenActive = true,
+                        onClick = {
+                            WallHaptics.click(0.65f)
+                            fullScreenPreview = !fullScreenPreview
+                        },
+                    )
+                }
+            }
+
+            // Transient Nothing-style mono feedback toast pill
+            androidx.compose.animation.AnimatedVisibility(
+                visible = toastMsg != null,
+                enter = fadeIn() + slideInVertically { -it / 2 },
+                exit = fadeOut() + slideOutVertically { -it / 2 },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .then(if (fullScreenPreview) Modifier.statusBarsPadding() else Modifier)
+                    .padding(top = 48.dp),
+            ) {
+                toastMsg?.let { msg ->
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color(0xE60A0A0A))
+                            .border(1.dp, WallColors.Red.copy(alpha = 0.72f), CircleShape)
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Box(
                             modifier = Modifier
                                 .size(5.dp)
                                 .clip(CircleShape)
-                                .background(if (showNothingOverlay) WallColors.Red else WallColors.Muted),
+                                .background(WallColors.Red),
                         )
+                        Text(text = msg, style = MonoStyle(10.5.sp, WallColors.White))
+                    }
+                }
+            }
+
+            // Bottom viewport chrome: compact telemetry in studio mode, floating action strip in 9:20 full-screen mode
+            if (fullScreenPreview) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val hint = when {
+                            cfg.lockAngleAndTouch -> "ANGLE LOCKED · 9:20 PREVIEW"
+                            cfg.machine == MachineId.CEILING_FAN -> "PULL ROD ← · ORBIT → · 9:20"
+                            else -> "ORBIT 360° · TAP IMPULSE · 9:20"
+                        }
+                        MonoGlassTag(hint)
+                        MonoGlassTag(
+                            String.format(
+                                Locale.US,
+                                "%d%% · Y %+d° · P %+d°",
+                                cfg.scalePct,
+                                liveYawDeg,
+                                livePitchDeg,
+                            ),
+                        )
+                    }
+                    DirectActionStrip(
+                        isFrozen = isFrozen,
+                        driveHeld = driveHeld,
+                        isLiveOnHome = isLiveOnHome,
+                        onDriveChanged = { held ->
+                            driveHeld = held
+                            glView.setDriveHeld(held)
+                        },
+                        onToggleFreeze = ::toggleFreeze,
+                        onSetWallpaper = {
+                            WallHaptics.click()
+                            launchLiveWallpaperPicker(context)
+                        },
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val gestureHint = when {
+                        cfg.lockAngleAndTouch -> "ANGLE LOCKED"
+                        cfg.machine == MachineId.CEILING_FAN -> "PULL ROD ← · ORBIT →"
+                        else -> "ORBIT 360° · TAP IMPULSE"
+                    }
+                    MonoGlassTag(gestureHint)
+                    MonoGlassTag(String.format(Locale.US, "Y %+d° · P %+d°", liveYawDeg, livePitchDeg))
+                }
+            }
+        }
+
+        if (!fullScreenPreview) {
+            // ------------------------------------------------------------------ Direct Action Strip
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+            ) {
+                DirectActionStrip(
+                    isFrozen = isFrozen,
+                    driveHeld = driveHeld,
+                    isLiveOnHome = isLiveOnHome,
+                    onDriveChanged = { held ->
+                        driveHeld = held
+                        glView.setDriveHeld(held)
+                    },
+                    onToggleFreeze = ::toggleFreeze,
+                    onSetWallpaper = {
+                        WallHaptics.click()
+                        launchLiveWallpaperPicker(context)
+                    },
+                )
+            }
+
+            // ------------------------------------------------------------------ 3 Clean Tabs
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .clip(CircleShape)
+                    .background(WallColors.Card)
+                    .border(1.dp, WallColors.Hairline, CircleShape)
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                WallTab.entries.forEach { tab ->
+                    val selected = tab == selectedTab
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp)
+                            .clip(CircleShape)
+                            .background(if (selected) WallColors.Elevated else Color.Transparent)
+                            .border(
+                                width = if (selected) 1.dp else 0.dp,
+                                color = if (selected) WallColors.Hairline else Color.Transparent,
+                                shape = CircleShape,
+                            )
+                            .clickable {
+                                if (!selected) {
+                                    WallHaptics.tick()
+                                    selectedTab = tab
+                                }
+                            },
+                    ) {
                         Text(
-                            text = "CLOCK",
-                            style = MonoStyle(10.sp, if (showNothingOverlay) WallColors.White else WallColors.Secondary),
+                            text = tab.label,
+                            style = TextStyle(
+                                fontFamily = GeistSans,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 12.5.sp,
+                                color = if (selected) WallColors.White else WallColors.Secondary,
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
             }
 
-            // Bottom subtle angle & gesture telemetry
-            Row(
+            // ------------------------------------------------------------------ Scrollable Tab Content
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .align(Alignment.BottomCenter)
+                    .weight(0.57f)
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                val gestureHint = when {
-                    cfg.lockAngleAndTouch -> "ANGLE LOCKED"
-                    cfg.machine == MachineId.CEILING_FAN -> "PULL ROD ← · ORBIT →"
-                    else -> "ORBIT 360° · TAP IMPULSE"
+                when (selectedTab) {
+                    WallTab.MACHINES -> MachinesTab(cfg = cfg, onToast = ::showToast)
+                    WallTab.TUNE -> TuneAndPoseTab(cfg = cfg, onToast = ::showToast)
+                    WallTab.LOCK -> LockAndPowerTab(cfg = cfg, glView = glView, onToast = ::showToast)
                 }
-                Text(
-                    text = gestureHint,
-                    style = MonoStyle(10.sp, WallColors.Secondary),
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Color(0xA6000000))
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                )
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+    }
+}
 
-                Text(
-                    text = String.format(Locale.US, "Y %+d° · P %+d°", liveYawDeg, livePitchDeg),
-                    style = MonoStyle(10.sp, WallColors.Secondary),
+// ========================================================================= Direct Bottom Action Strip
+
+@Composable
+private fun DirectActionStrip(
+    isFrozen: Boolean,
+    driveHeld: Boolean,
+    isLiveOnHome: Boolean,
+    onDriveChanged: (Boolean) -> Unit,
+    onToggleFreeze: () -> Unit,
+    onSetWallpaper: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // HOLD TO DRIVE
+        val driveBorder by animateColorAsState(
+            targetValue = if (driveHeld) WallColors.Red else WallColors.Hairline,
+            label = "driveBorder",
+        )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .weight(1.12f)
+                .height(46.dp)
+                .clip(CircleShape)
+                .background(if (driveHeld) Color(0x33D71921) else Color(0xE60A0A0A))
+                .border(1.dp, driveBorder, CircleShape)
+                .alpha(if (isFrozen) 0.40f else 1f)
+                .pointerInput(isFrozen) {
+                    if (!isFrozen) {
+                        detectTapGestures(
+                            onPress = {
+                                WallHaptics.tick()
+                                onDriveChanged(true)
+                                try {
+                                    tryAwaitRelease()
+                                } finally {
+                                    onDriveChanged(false)
+                                }
+                            },
+                        )
+                    }
+                },
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(
                     modifier = Modifier
+                        .size(6.dp)
                         .clip(CircleShape)
-                        .background(Color(0xA6000000))
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .background(if (driveHeld) WallColors.Red else WallColors.White),
+                )
+                Text(
+                    text = "HOLD TO DRIVE",
+                    style = MonoStyle(11.sp, WallColors.White),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
 
-        // ------------------------------------------------------------------ Direct Action Strip
-        val isFrozen = cfg.motionPolicy == MotionPolicy.LOCKED_STATIC
-        Row(
+        // FREEZE quick toggle
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .weight(0.74f)
+                .height(46.dp)
+                .clip(CircleShape)
+                .background(if (isFrozen) Color(0x33D71921) else Color(0xE60A0A0A))
+                .border(1.dp, if (isFrozen) WallColors.Red else WallColors.Hairline, CircleShape)
+                .clickable(onClick = onToggleFreeze),
         ) {
-            // HOLD TO DRIVE
-            val driveBorder by animateColorAsState(
-                targetValue = if (driveHeld) WallColors.Red else WallColors.Hairline,
-                label = "driveBorder",
+            Text(
+                text = if (isFrozen) "FROZEN" else "FREEZE",
+                style = MonoStyle(11.sp, if (isFrozen) WallColors.Red else WallColors.White),
+                maxLines = 1,
             )
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .weight(1.15f)
-                    .height(44.dp)
-                    .clip(CircleShape)
-                    .background(if (driveHeld) Color(0x28D71921) else WallColors.Card)
-                    .border(1.dp, driveBorder, CircleShape)
-                    .alpha(if (isFrozen) 0.42f else 1f)
-                    .pointerInput(isFrozen) {
-                        if (!isFrozen) {
-                            detectTapGestures(
-                                onPress = {
-                                    WallHaptics.tick()
-                                    driveHeld = true
-                                    glView.setDriveHeld(true)
-                                    try {
-                                        tryAwaitRelease()
-                                    } finally {
-                                        driveHeld = false
-                                        glView.setDriveHeld(false)
-                                    }
-                                },
-                            )
-                        }
-                    },
+        }
+
+        // Primary SET WALLPAPER / LIVE ON HOME CTA
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .weight(1.22f)
+                .height(46.dp)
+                .clip(CircleShape)
+                .background(if (isLiveOnHome) Color(0xE6141416) else WallColors.Red)
+                .border(
+                    width = if (isLiveOnHome) 1.dp else 0.dp,
+                    color = if (isLiveOnHome) WallColors.Red else Color.Transparent,
+                    shape = CircleShape,
+                )
+                .clickable(onClick = onSetWallpaper),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
+                if (isLiveOnHome) {
                     Box(
                         modifier = Modifier
                             .size(6.dp)
                             .clip(CircleShape)
-                            .background(if (driveHeld) WallColors.Red else WallColors.White),
-                    )
-                    Text(
-                        text = "HOLD TO DRIVE",
-                        style = MonoStyle(11.sp, WallColors.White),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                            .background(WallColors.Red),
                     )
                 }
-            }
-
-            // FREEZE quick toggle
-            val freezeBg = if (isFrozen) Color(0x28D71921) else WallColors.Card
-            val freezeBorder = if (isFrozen) WallColors.Red else WallColors.Hairline
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .weight(0.75f)
-                    .height(44.dp)
-                    .clip(CircleShape)
-                    .background(freezeBg)
-                    .border(1.dp, freezeBorder, CircleShape)
-                    .clickable {
-                        WallHaptics.click()
-                        if (isFrozen) {
-                            WallPrefs.update { it.copy(motionPolicy = MotionPolicy.INTERACT_ONLY) }
-                        } else {
-                            glView.captureCurrentPose { angle, yaw, pitch ->
-                                WallPrefs.update {
-                                    it.copy(
-                                        motionPolicy = MotionPolicy.LOCKED_STATIC,
-                                        frozenAngle = angle,
-                                        yaw = yaw,
-                                        pitch = pitch,
-                                    )
-                                }
-                            }
-                        }
-                    },
-            ) {
                 Text(
-                    text = if (isFrozen) "FROZEN" else "FREEZE",
-                    style = MonoStyle(11.sp, if (isFrozen) WallColors.Red else WallColors.White),
-                    maxLines = 1,
-                )
-            }
-
-            // Primary SET WALLPAPER button
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .weight(1.2f)
-                    .height(44.dp)
-                    .clip(CircleShape)
-                    .background(WallColors.Red)
-                    .clickable {
-                        WallHaptics.click()
-                        launchLiveWallpaperPicker(context)
-                    },
-            ) {
-                Text(
-                    text = "SET WALLPAPER",
+                    text = if (isLiveOnHome) "LIVE ON HOME" else "SET WALLPAPER",
                     style = MonoStyle(11.sp, WallColors.White),
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-        }
-
-        // ------------------------------------------------------------------ 3 Clean Tabs
-        Spacer(Modifier.height(6.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp)
-                .clip(CircleShape)
-                .background(WallColors.Card)
-                .border(1.dp, WallColors.Hairline, CircleShape)
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            WallTab.entries.forEach { tab ->
-                val selected = tab == selectedTab
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(34.dp)
-                        .clip(CircleShape)
-                        .background(if (selected) WallColors.Elevated else Color.Transparent)
-                        .border(
-                            width = if (selected) 1.dp else 0.dp,
-                            color = if (selected) WallColors.Hairline else Color.Transparent,
-                            shape = CircleShape,
-                        )
-                        .clickable {
-                            if (!selected) {
-                                WallHaptics.tick()
-                                selectedTab = tab
-                            }
-                        },
-                ) {
-                    Text(
-                        text = tab.label,
-                        style = TextStyle(
-                            fontFamily = GeistSans,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 12.sp,
-                            color = if (selected) WallColors.White else WallColors.Secondary,
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-
-        // ------------------------------------------------------------------ Scrollable Tab Content
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(0.57f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            when (selectedTab) {
-                WallTab.MACHINES -> MachinesTab(cfg = cfg)
-                WallTab.TUNE -> TuneAndPoseTab(cfg = cfg)
-                WallTab.LOCK -> LockAndPowerTab(cfg = cfg, glView = glView)
-            }
-            Spacer(Modifier.height(8.dp))
         }
     }
 }
@@ -439,13 +590,14 @@ fun DotWallScreen() {
 // ========================================================================= Tab 1: Machines (5)
 
 @Composable
-private fun MachinesTab(cfg: WallConfig) {
+private fun MachinesTab(cfg: WallConfig, onToast: (String) -> Unit) {
     GroupedCard {
         MachineId.entries.forEachIndexed { idx, machine ->
             val selected = cfg.machine == machine
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 58.dp)
                     .clickable {
                         WallHaptics.click()
                         WallPrefs.update { cur ->
@@ -455,8 +607,9 @@ private fun MachinesTab(cfg: WallConfig) {
                                 pitch = machine.heroPitch,
                             )
                         }
+                        onToast("${machine.code} · ${machine.shortTitle.uppercase(Locale.US)}")
                     }
-                    .padding(horizontal = 16.dp, vertical = 13.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -501,12 +654,23 @@ private fun MachinesTab(cfg: WallConfig) {
 // ========================================================================= Tab 2: Tune & Pose
 
 @Composable
-private fun TuneAndPoseTab(cfg: WallConfig) {
+private fun TuneAndPoseTab(cfg: WallConfig, onToast: (String) -> Unit) {
+    val bothLocked = cfg.lockScaleAndPosition && cfg.lockAngleAndTouch
+    val framingBadge = when {
+        bothLocked -> "ALL LOCKED"
+        cfg.lockScaleAndPosition -> "SCALE LOCKED"
+        cfg.lockAngleAndTouch -> "ANGLE LOCKED"
+        else -> null
+    }
+
+    // Track last 5% detent buckets for tactile slider micro-haptics
+    var lastScaleDetent by remember { mutableIntStateOf(cfg.scalePct / 5) }
+    var lastVertDetent by remember { mutableIntStateOf(((cfg.verticalOffset * 100f).roundToInt()) / 5) }
+    var lastVertWasZero by remember { mutableStateOf(abs((cfg.verticalOffset * 100f).roundToInt()) <= 1) }
+    var lastOpacityDetent by remember { mutableIntStateOf(cfg.dotOpacityPct / 5) }
+
     // 1. Framing & 3D Pose
-    SectionHeader(
-        title = "FRAMING & 3D POSE",
-        badge = if (cfg.lockScaleAndPosition) "LOCKED" else null,
-    )
+    SectionHeader(title = "FRAMING & 3D POSE", badge = framingBadge)
     GroupedCard {
         Column(
             modifier = Modifier
@@ -514,7 +678,7 @@ private fun TuneAndPoseTab(cfg: WallConfig) {
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Scale slider (52% - 105%)
+            // Scale slider (52% - 105%) with 5% haptic detents
             SliderRow(
                 label = "Scale",
                 valueLabel = "${cfg.scalePct}%",
@@ -522,59 +686,108 @@ private fun TuneAndPoseTab(cfg: WallConfig) {
                 range = 52f..105f,
                 enabled = !cfg.lockScaleAndPosition,
                 onValueChange = { v ->
-                    WallPrefs.update { it.copy(scalePct = v.roundToInt()) }
+                    val nextPct = v.roundToInt()
+                    val bucket = nextPct / 5
+                    if (bucket != lastScaleDetent) {
+                        lastScaleDetent = bucket
+                        WallHaptics.detent()
+                    }
+                    WallPrefs.update { it.copy(scalePct = nextPct) }
                 },
             )
 
             HorizontalDivider(color = WallColors.Divider, thickness = 0.75.dp)
 
-            // Vertical Position slider (-45% .. +45%)
+            // Vertical Position slider (-45% .. +45%) with 5% detents, center 0% click, & 1-tap SNAP 0%
             val posPct = (cfg.verticalOffset * 100f).roundToInt()
             SliderRow(
                 label = "Vertical Position",
                 valueLabel = String.format(Locale.US, "%+d%%", posPct),
+                actionLabel = if (posPct != 0) "SNAP 0%" else null,
+                onActionClick = {
+                    if (!cfg.lockScaleAndPosition) {
+                        WallHaptics.click(0.6f)
+                        lastVertDetent = 0
+                        lastVertWasZero = true
+                        WallPrefs.update { it.copy(verticalOffset = 0f) }
+                        onToast("CENTERED · 0%")
+                    }
+                },
                 value = cfg.verticalOffset,
                 range = -0.45f..0.45f,
                 enabled = !cfg.lockScaleAndPosition,
                 onValueChange = { v ->
-                    WallPrefs.update { it.copy(verticalOffset = v) }
+                    val pct = (v * 100f).roundToInt()
+                    val nearZero = abs(pct) <= 1
+                    val snapped = if (nearZero) 0f else v
+                    if (nearZero && !lastVertWasZero) {
+                        WallHaptics.click(0.55f)
+                        lastVertWasZero = true
+                        lastVertDetent = 0
+                    } else if (!nearZero) {
+                        lastVertWasZero = false
+                        val bucket = pct / 5
+                        if (bucket != lastVertDetent) {
+                            lastVertDetent = bucket
+                            WallHaptics.detent()
+                        }
+                    }
+                    WallPrefs.update { it.copy(verticalOffset = snapped) }
                 },
             )
 
             HorizontalDivider(color = WallColors.Divider, thickness = 0.75.dp)
 
-            // 3D Angle Presets + Reset Default
+            // 3D Angle Presets + Lock-aware Reset Default
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "3D Angle Presets",
+                        style = TextStyle(
+                            fontFamily = GeistSans,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 13.5.sp,
+                            color = WallColors.White,
+                        ),
+                    )
+                    if (cfg.lockAngleAndTouch) {
+                        Text(
+                            text = "LOCKED",
+                            style = MonoStyle(9.5.sp, WallColors.Red),
+                        )
+                    }
+                }
                 Text(
-                    text = "3D Angle Presets",
-                    style = TextStyle(
-                        fontFamily = GeistSans,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 13.5.sp,
-                        color = WallColors.White,
-                    ),
-                )
-                Text(
-                    text = "RESET DEFAULT",
-                    style = MonoStyle(10.5.sp, WallColors.Red),
+                    text = if (bothLocked) "LOCKED" else "RESET DEFAULT",
+                    style = MonoStyle(10.5.sp, if (bothLocked) WallColors.Muted else WallColors.Red),
                     modifier = Modifier
+                        .alpha(if (bothLocked) 0.45f else 1f)
                         .clip(CircleShape)
-                        .clickable {
+                        .clickable(enabled = !bothLocked) {
                             WallHaptics.click()
                             WallPrefs.update { cur ->
                                 cur.copy(
-                                    scalePct = 78,
-                                    verticalOffset = -0.14f,
-                                    yaw = cur.machine.heroYaw,
-                                    pitch = cur.machine.heroPitch,
+                                    scalePct = if (cur.lockScaleAndPosition) cur.scalePct else 78,
+                                    verticalOffset = if (cur.lockScaleAndPosition) cur.verticalOffset else -0.14f,
+                                    yaw = if (cur.lockAngleAndTouch) cur.yaw else cur.machine.heroYaw,
+                                    pitch = if (cur.lockAngleAndTouch) cur.pitch else cur.machine.heroPitch,
                                 )
                             }
+                            val msg = when {
+                                cfg.lockScaleAndPosition -> "ANGLE RESET · SCALE LOCKED"
+                                cfg.lockAngleAndTouch -> "FRAMING RESET · ANGLE LOCKED"
+                                else -> "FRAMING RESET"
+                            }
+                            onToast(msg)
                         }
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                 )
             }
 
@@ -584,10 +797,11 @@ private fun TuneAndPoseTab(cfg: WallConfig) {
             ) {
                 CameraPreset.entries.forEach { preset ->
                     val (py, pp) = cfg.presetAngles(preset)
-                    val isNear = kotlin.math.abs(cfg.yaw - py) < 0.08f && kotlin.math.abs(cfg.pitch - pp) < 0.08f
+                    val isNear = abs(cfg.yaw - py) < 0.08f && abs(cfg.pitch - pp) < 0.08f
                     PillChip(
                         label = preset.label,
                         selected = isNear,
+                        enabled = !cfg.lockAngleAndTouch,
                         modifier = Modifier.weight(1f),
                         onClick = {
                             WallHaptics.tick()
@@ -656,7 +870,13 @@ private fun TuneAndPoseTab(cfg: WallConfig) {
                     range = 5f..35f,
                     enabled = true,
                     onValueChange = { v ->
-                        WallPrefs.update { it.copy(dotOpacityPct = v.roundToInt()) }
+                        val nextOp = v.roundToInt()
+                        val bucket = nextOp / 5
+                        if (bucket != lastOpacityDetent) {
+                            lastOpacityDetent = bucket
+                            WallHaptics.detent()
+                        }
+                        WallPrefs.update { it.copy(dotOpacityPct = nextOp) }
                     },
                 )
 
@@ -695,7 +915,11 @@ private fun TuneAndPoseTab(cfg: WallConfig) {
 // ========================================================================= Tab 3: Lock & Power
 
 @Composable
-private fun LockAndPowerTab(cfg: WallConfig, glView: DotWallGLView) {
+private fun LockAndPowerTab(
+    cfg: WallConfig,
+    glView: DotWallGLView,
+    onToast: (String) -> Unit,
+) {
     SectionHeader(title = "MOTION POLICY")
     GroupedCard {
         MotionPolicy.entries.forEachIndexed { idx, policy ->
@@ -703,6 +927,7 @@ private fun LockAndPowerTab(cfg: WallConfig, glView: DotWallGLView) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 58.dp)
                     .clickable {
                         WallHaptics.click()
                         if (policy == MotionPolicy.LOCKED_STATIC) {
@@ -715,12 +940,16 @@ private fun LockAndPowerTab(cfg: WallConfig, glView: DotWallGLView) {
                                         pitch = pitch,
                                     )
                                 }
+                                onToast("POSE LOCKED · 0 FPS")
                             }
                         } else {
                             WallPrefs.update { it.copy(motionPolicy = policy) }
+                            onToast(
+                                if (policy == MotionPolicy.SLOW_IDLE) "SLOW IDLE ACTIVE" else "INTERACT ONLY · 0 FPS IDLE",
+                            )
                         }
                     }
-                    .padding(horizontal = 16.dp, vertical = 13.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -768,6 +997,7 @@ private fun LockAndPowerTab(cfg: WallConfig, glView: DotWallGLView) {
                 onCheckedChange = { on ->
                     WallHaptics.tick()
                     WallPrefs.update { it.copy(lockAngleAndTouch = on) }
+                    onToast(if (on) "ANGLE & TOUCH LOCKED" else "ANGLE & TOUCH UNLOCKED")
                 },
             )
             HorizontalDivider(color = WallColors.Divider, thickness = 0.75.dp)
@@ -778,6 +1008,7 @@ private fun LockAndPowerTab(cfg: WallConfig, glView: DotWallGLView) {
                 onCheckedChange = { on ->
                     WallHaptics.tick()
                     WallPrefs.update { it.copy(lockScaleAndPosition = on) }
+                    onToast(if (on) "SCALE & POSITION LOCKED" else "SCALE & POSITION UNLOCKED")
                 },
             )
             HorizontalDivider(color = WallColors.Divider, thickness = 0.75.dp)
@@ -793,7 +1024,7 @@ private fun LockAndPowerTab(cfg: WallConfig, glView: DotWallGLView) {
             HorizontalDivider(color = WallColors.Divider, thickness = 0.75.dp)
             ToggleRow(
                 title = "Pause on Lock Screen & AOD",
-                caption = "Zero GPU ticks while screen is locked or dimmed",
+                caption = "Hold 1 static frame at 0 FPS while locked or dimmed",
                 checked = cfg.pauseOnLockAndAod,
                 onCheckedChange = { on ->
                     WallHaptics.tick()
@@ -811,9 +1042,9 @@ private fun GroupedCard(content: @Composable ColumnScope.() -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(22.dp))
             .background(WallColors.Card)
-            .border(1.dp, WallColors.Hairline, RoundedCornerShape(20.dp)),
+            .border(1.dp, WallColors.Hairline, RoundedCornerShape(22.dp)),
         content = content,
     )
 }
@@ -839,9 +1070,9 @@ private fun TelemetryBadge(text: String, activeDot: Boolean, frozenDot: Boolean)
     Row(
         modifier = Modifier
             .clip(CircleShape)
-            .background(Color(0xB8000000))
+            .background(Color(0xC2000000))
             .border(1.dp, WallColors.Hairline, CircleShape)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
+            .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -858,6 +1089,62 @@ private fun TelemetryBadge(text: String, activeDot: Boolean, frozenDot: Boolean)
         )
         Text(text = text, style = MonoStyle(10.5.sp, WallColors.White))
     }
+}
+
+@Composable
+private fun HudPillButton(
+    label: String,
+    active: Boolean,
+    accentWhenActive: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = CircleShape,
+        color = when {
+            active && accentWhenActive -> Color(0x38D71921)
+            active -> WallColors.Elevated
+            else -> Color(0xC2000000)
+        },
+        border = BorderStroke(
+            1.dp,
+            when {
+                active && accentWhenActive -> WallColors.Red
+                active -> WallColors.White.copy(alpha = 0.35f)
+                else -> WallColors.Hairline
+            },
+        ),
+        modifier = Modifier.clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(if (active) WallColors.Red else WallColors.Muted),
+            )
+            Text(
+                text = label,
+                style = MonoStyle(10.sp, if (active) WallColors.White else WallColors.Secondary),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MonoGlassTag(text: String) {
+    Text(
+        text = text,
+        style = MonoStyle(10.sp, WallColors.Secondary),
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(Color(0xB3000000))
+            .border(1.dp, WallColors.Divider, CircleShape)
+            .padding(horizontal = 9.dp, vertical = 4.dp),
+    )
 }
 
 @Composable
@@ -888,13 +1175,15 @@ private fun RadioDot(selected: Boolean) {
 private fun PillChip(
     label: String,
     selected: Boolean,
+    enabled: Boolean = true,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .height(34.dp)
+            .height(38.dp)
+            .alpha(if (enabled) 1f else 0.38f)
             .clip(CircleShape)
             .background(if (selected) WallColors.Elevated else WallColors.Black)
             .border(
@@ -902,7 +1191,7 @@ private fun PillChip(
                 color = if (selected) WallColors.Red else WallColors.Hairline,
                 shape = CircleShape,
             )
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 8.dp),
     ) {
         Text(
@@ -921,9 +1210,11 @@ private fun SliderRow(
     value: Float,
     range: ClosedFloatingPointRange<Float>,
     enabled: Boolean,
+    actionLabel: String? = null,
+    onActionClick: (() -> Unit)? = null,
     onValueChange: (Float) -> Unit,
 ) {
-    Column(modifier = Modifier.alpha(if (enabled) 1f else 0.42f)) {
+    Column(modifier = Modifier.alpha(if (enabled) 1f else 0.38f)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -938,7 +1229,23 @@ private fun SliderRow(
                     color = WallColors.White,
                 ),
             )
-            Text(text = valueLabel, style = MonoStyle(12.sp, WallColors.White))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (actionLabel != null && onActionClick != null) {
+                    Text(
+                        text = actionLabel,
+                        style = MonoStyle(9.5.sp, WallColors.Red),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .border(1.dp, WallColors.Red.copy(alpha = 0.55f), CircleShape)
+                            .clickable(enabled = enabled, onClick = onActionClick)
+                            .padding(horizontal = 7.dp, vertical = 3.dp),
+                    )
+                }
+                Text(text = valueLabel, style = MonoStyle(12.sp, WallColors.White))
+            }
         }
         Slider(
             value = value.coerceIn(range.start, range.endInclusive),
@@ -967,6 +1274,7 @@ private fun ToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clickable { onCheckedChange(!checked) },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1007,18 +1315,74 @@ private fun ToggleRow(
 }
 
 /**
- * Simulated Nothing OS clock & 4-dot dock overlay so the user can align Scale & Vertical Position
- * precisely around Nothing OS widgets before applying the wallpaper.
+ * Architectural Nothing OS safe-zone alignment guide:
+ * - Status bar hairline
+ * - Top Clock + Widget safe zone with corner brackets & red center tick
+ * - Horizontal 0% center datum line
+ * - Bottom 4-icon Dock safe zone
  */
 @Composable
-private fun NothingOsMockOverlay() {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(top = 42.dp, bottom = 36.dp),
-    ) {
+private fun NothingSafeZoneOverlay(isFullScreen: Boolean) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Architectural hairline safe-zone canvas
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val dash = PathEffect.dashPathEffect(floatArrayOf(6f, 8f), 0f)
+            val subtle = Color.White.copy(alpha = 0.14f)
+            val bracket = Color.White.copy(alpha = 0.28f)
+            val redTick = WallColors.Red.copy(alpha = 0.62f)
+
+            val padX = w * 0.08f
+            val statusY = if (isFullScreen) h * 0.06f else h * 0.10f
+            val clockTop = if (isFullScreen) h * 0.11f else h * 0.14f
+            val clockBot = if (isFullScreen) h * 0.29f else h * 0.42f
+            val dockTop = if (isFullScreen) h * 0.80f else h * 0.78f
+            val dockBot = if (isFullScreen) h * 0.89f else h * 0.90f
+
+            // Status bar hairline
+            drawLine(subtle, Offset(padX, statusY), Offset(w - padX, statusY), strokeWidth = 1f, pathEffect = dash)
+
+            // Horizontal 0% center datum line + surgical red ticks at outer edges
+            drawLine(
+                Color.White.copy(alpha = 0.09f),
+                Offset(padX, h * 0.5f),
+                Offset(w - padX, h * 0.5f),
+                strokeWidth = 1f,
+                pathEffect = dash,
+            )
+            drawLine(redTick, Offset(padX, h * 0.5f), Offset(padX + 12f, h * 0.5f), strokeWidth = 1.6f)
+            drawLine(redTick, Offset(w - padX - 12f, h * 0.5f), Offset(w - padX, h * 0.5f), strokeWidth = 1.6f)
+
+            // Helper for crisp 4-corner architectural brackets
+            fun drawZoneBrackets(top: Float, bot: Float) {
+                val len = 14f
+                // Top-left
+                drawLine(bracket, Offset(padX, top), Offset(padX + len, top), 1.4f)
+                drawLine(bracket, Offset(padX, top), Offset(padX, top + len), 1.4f)
+                // Top-right
+                drawLine(bracket, Offset(w - padX - len, top), Offset(w - padX, top), 1.4f)
+                drawLine(bracket, Offset(w - padX, top), Offset(w - padX, top + len), 1.4f)
+                // Bottom-left
+                drawLine(bracket, Offset(padX, bot), Offset(padX + len, bot), 1.4f)
+                drawLine(bracket, Offset(padX, bot - len), Offset(padX, bot), 1.4f)
+                // Bottom-right
+                drawLine(bracket, Offset(w - padX - len, bot), Offset(w - padX, bot), 1.4f)
+                drawLine(bracket, Offset(w - padX, bot - len), Offset(w - padX, bot), 1.4f)
+                // Subtle vertical side hairlines
+                drawLine(subtle, Offset(padX, top + len), Offset(padX, bot - len), 0.9f, pathEffect = dash)
+                drawLine(subtle, Offset(w - padX, top + len), Offset(w - padX, bot - len), 0.9f, pathEffect = dash)
+            }
+
+            drawZoneBrackets(clockTop, clockBot)
+            drawZoneBrackets(dockTop, dockBot)
+        }
+
+        // Simulated Nothing OS Clock inside Top Widget Safe Zone
         Column(
-            modifier = Modifier.align(Alignment.TopCenter),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = if (isFullScreen) 104.dp else 44.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
@@ -1026,34 +1390,35 @@ private fun NothingOsMockOverlay() {
                 style = TextStyle(
                     fontFamily = GeistMono,
                     fontWeight = FontWeight.Medium,
-                    fontSize = 44.sp,
+                    fontSize = if (isFullScreen) 64.sp else 40.sp,
                     letterSpacing = 2.sp,
                     fontFeatureSettings = "tnum",
                     color = WallColors.White.copy(alpha = 0.86f),
                 ),
             )
             Text(
-                text = "TUE · 09 DEC",
-                style = MonoStyle(10.5.sp, WallColors.White.copy(alpha = 0.56f)),
+                text = "TUE · 09 DEC · CLOCK ZONE",
+                style = MonoStyle(9.5.sp, WallColors.White.copy(alpha = 0.50f)),
             )
         }
 
-        // Minimal 4-icon monochrome dock silhouette
+        // Minimal 4-icon monochrome dock silhouette inside Dock Safe Zone
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(18.dp),
+                .padding(bottom = if (isFullScreen) 118.dp else 38.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (isFullScreen) 24.dp else 18.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val iconSize = if (isFullScreen) 40.dp else 26.dp
             repeat(4) { idx ->
-                Canvas(modifier = Modifier.size(28.dp)) {
+                Canvas(modifier = Modifier.size(iconSize)) {
                     drawCircle(
-                        color = Color.White.copy(alpha = 0.14f),
+                        color = Color.White.copy(alpha = 0.13f),
                         radius = size.minDimension * 0.5f,
                     )
                     drawCircle(
-                        color = if (idx == 0) WallColors.Red.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.45f),
+                        color = if (idx == 0) WallColors.Red.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.45f),
                         radius = size.minDimension * 0.14f,
                         center = Offset(size.width * 0.5f, size.height * 0.5f),
                     )
@@ -1071,6 +1436,11 @@ private fun MonoStyle(size: androidx.compose.ui.unit.TextUnit, color: Color) = T
     fontFeatureSettings = "tnum",
     color = color,
 )
+
+private fun isDotWallActiveOnHome(context: Context): Boolean = runCatching {
+    val info = WallpaperManager.getInstance(context).wallpaperInfo ?: return false
+    info.packageName == context.packageName && info.serviceName == DotWallService::class.java.name
+}.getOrDefault(false)
 
 private fun launchLiveWallpaperPicker(context: Context) {
     val specific = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {

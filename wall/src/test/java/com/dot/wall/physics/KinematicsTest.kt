@@ -154,4 +154,44 @@ class KinematicsTest {
         assertEquals(-0.34f, heroYaw, 1e-4f)
         assertEquals(0.22f, heroPitch, 1e-4f)
     }
+
+    @Test
+    fun portraitFraming_keepsDaVinciGenevaAndFanRailInsidePhone4aFrustum() {
+        val aspect = 1224f / 2720f // Nothing Phone (4a) exact aspect = 0.45
+        val defaultScale = 0.78f
+
+        // 02 Da Vinci Wheel: outer extended hammer radius = PIVOT_R (1.74) + ARM_LEN (0.84) = 2.58
+        val dvCam = com.dot.wall.gl.DotWallRenderer.computeCameraDistance(MachineId.DA_VINCI_WHEEL, aspect)
+        val dvHalfW = com.dot.wall.gl.DotWallRenderer.visibleHalfWidthAtOrigin(dvCam, aspect)
+        val dvMaxX = (DaVinciWheelPhysics.PIVOT_R + DaVinciWheelPhysics.ARM_LEN) * defaultScale
+        assertTrue(
+            "Da Vinci Wheel ($dvMaxX) must sit cleanly inside portrait frustum ($dvHalfW)",
+            dvHalfW > dvMaxX + 0.35f,
+        )
+
+        // 04 Swiss Geneva Drive: right edge = WHEEL_X (1.225) + WHEEL_R (2.122) = 3.347
+        val gvCam = com.dot.wall.gl.DotWallRenderer.computeCameraDistance(MachineId.GENEVA_DRIVE, aspect)
+        val gvHalfW = com.dot.wall.gl.DotWallRenderer.visibleHalfWidthAtOrigin(gvCam, aspect)
+        val gvMaxX = (GenevaKinematics.WHEEL_X + GenevaKinematics.WHEEL_R) * defaultScale
+        assertTrue(
+            "Swiss Geneva Drive ($gvMaxX) must sit cleanly inside portrait frustum ($gvHalfW)",
+            gvHalfW > gvMaxX + 0.30f,
+        )
+
+        // 01 Ceiling Fan: left pull-rod rail (-1.55) comfortably inside left margin while hub stays right-mounted
+        val fanCam = com.dot.wall.gl.DotWallRenderer.computeCameraDistance(MachineId.CEILING_FAN, aspect)
+        val fanHalfW = com.dot.wall.gl.DotWallRenderer.visibleHalfWidthAtOrigin(fanCam, aspect)
+        val fanRailX = abs(CeilingFanKinematics.RAIL_X) * defaultScale
+        assertTrue(
+            "Ceiling Fan left pull-rod ($fanRailX) must sit well inside portrait frustum ($fanHalfW)",
+            fanHalfW > fanRailX + 0.75f,
+        )
+
+        // Square/landscape preview keeps base camera distance unchanged
+        assertEquals(
+            com.dot.wall.gl.DotWallRenderer.BASE_CAM_DIST,
+            com.dot.wall.gl.DotWallRenderer.computeCameraDistance(MachineId.DA_VINCI_WHEEL, 1.0f),
+            1e-4f,
+        )
+    }
 }

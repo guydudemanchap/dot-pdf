@@ -324,7 +324,7 @@ class DotWallRenderer(
         viewH = height.coerceAtLeast(1)
         GLES30.glViewport(0, 0, viewW, viewH)
         val aspect = viewW.toFloat() / viewH.toFloat()
-        Matrix.perspectiveM(projM, 0, 34f, aspect, 0.5f, 60f)
+        Matrix.perspectiveM(projM, 0, FOV_DEG, aspect, 0.5f, 60f)
         lastDotKey = -1 // Rebuild dot grid vertices for exact viewport pixel spacing
     }
 
@@ -425,8 +425,9 @@ class DotWallRenderer(
             drawBackgroundDotGrid(cfg)
         }
 
-        // Compute Camera ViewProjection (`FOV = 34°`, spherical orbit camera)
-        val camDist = 11.4f
+        // Compute Camera ViewProjection (`FOV = 34°`, portrait-adaptive spherical orbit camera)
+        val aspect = viewW.toFloat() / viewH.coerceAtLeast(1).toFloat()
+        val camDist = computeCameraDistance(cfg.machine, aspect)
         val cp = cos(curPitch)
         val eyeX = camDist * cp * sin(curYaw)
         val eyeY = camDist * sin(curPitch)
@@ -434,10 +435,11 @@ class DotWallRenderer(
         Matrix.setLookAtM(viewM, 0, eyeX, eyeY, eyeZ, 0f, 0f, 0f, 0f, 1f, 0f)
         Matrix.multiplyMM(vpM, 0, projM, 0, viewM, 0)
 
-        // World framing root transform: scalePct (52%..105%) + verticalOffset
+        // World framing root transform: scalePct (52%..105%) + aspect-consistent verticalOffset
         val scaleFactor = (cfg.scalePct.coerceIn(52, 105) / 100f)
+        val verticalSpanScale = camDist / BASE_CAM_DIST
         Matrix.setIdentityM(rootM, 0)
-        Matrix.translateM(rootM, 0, 0f, cfg.verticalOffset * 3.8f, 0f)
+        Matrix.translateM(rootM, 0, 0f, cfg.verticalOffset * 3.8f * verticalSpanScale, 0f)
         Matrix.scaleM(rootM, 0, scaleFactor, scaleFactor, scaleFactor)
 
         // Populate pre-allocated 3D DrawCmd list for active machine
@@ -925,6 +927,42 @@ class DotWallRenderer(
     companion object {
         // Surgical Nothing Red (#D71921)
         private const val RED_R = 0xD7 / 255f
+        const val FOV_DEG = 34f
+        const val BASE_CAM_DIST = 11.4f
+        const val PORTRAIT_REF_ASPECT = 0.85f
+
+        /**
+         * Adapts camera distance for narrow portrait viewports (e.g. Nothing Phone 4a 1224×2720,
+         * aspect = 0.45) so horizontal framing matches the preview box with generous #000000 margins.
+         */
+        fun computeCameraDistance(machine: MachineId, aspect: Float): Float {
+            val safeAspect = aspect.coerceAtLeast(0.42f)
+            val portraitScale = if (safeAspect < PORTRAIT_REF_ASPECT) {
+                (PORTRAIT_REF_ASPECT / safeAspect).coerceIn(1f, 1.92f)
+            } else {
+                1f
+            }
+            val factor = when (machine) {
+                // 01 Ceiling Fan: keep hub mounted dramatically to the right while left pull-rod stays inside left margin
+                MachineId.CEILING_FAN -> 1f + (portraitScale - 1f) * 0.62f
+                // 02 Da Vinci Wheel: full ±2.58 extended hammer span fits with clean OLED breathing room
+                MachineId.DA_VINCI_WHEEL -> 1f + (portraitScale - 1f) * 0.92f
+                // 03 Theo Jansen: 3 phased 11-bar legs centered cleanly
+                MachineId.THEO_JANSEN -> 1f + (portraitScale - 1f) * 0.88f
+                // 04 Swiss Geneva Drive: asymmetric -2.45..+3.35 span fits cleanly inside portrait frustum
+                MachineId.GENEVA_DRIVE -> 1f + (portraitScale - 1f) * 1.12f
+                // 05 6-Piston V6 Engine: angled 3D block fits with generous side margins
+                MachineId.V6_ENGINE -> 1f + (portraitScale - 1f) * 0.88f
+            }
+            return BASE_CAM_DIST * factor
+        }
+
+        /** Visible horizontal half-width in world units at z = 0 for [camDist] and viewport [aspect]. */
+        fun visibleHalfWidthAtOrigin(camDist: Float, aspect: Float): Float {
+            val halfFovRad = Math.toRadians(FOV_DEG * 0.5)
+            return (camDist * kotlin.math.tan(halfFovRad) * aspect).toFloat()
+        }
+
         private const val RED_G = 0x19 / 255f
         private const val RED_B = 0x21 / 255f
 

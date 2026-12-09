@@ -66,6 +66,7 @@ class DotWallService : WallpaperService() {
         private lateinit var renderer: DotWallRenderer
         private var visible = false
         private var surfaceReady = false
+        private var hasDrawnCurrentSurface = false
         private var frameScheduled = false
         private var surfaceW = 1080
         private var surfaceH = 2400
@@ -86,7 +87,7 @@ class DotWallService : WallpaperService() {
                 val lowFrozen = !plugged && pct < 20
                 glHandler?.post {
                     renderer.setLowBatteryFrozen(lowFrozen)
-                    if (canRenderNow()) requestSingleOrLoopFrame()
+                    requestSingleOrLoopFrame()
                 }
             }
         }
@@ -94,7 +95,9 @@ class DotWallService : WallpaperService() {
         private val screenStateReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 glHandler?.post {
-                    if (canRenderNow()) {
+                    if (!isPausedByLockOrAod() && hasValidSurface()) {
+                        requestSingleOrLoopFrame()
+                    } else if (!hasDrawnCurrentSurface && hasValidSurface()) {
                         requestSingleOrLoopFrame()
                     } else {
                         cancelChoreographer()
@@ -106,9 +109,12 @@ class DotWallService : WallpaperService() {
         private val frameCallback = object : Choreographer.FrameCallback {
             override fun doFrame(frameTimeNanos: Long) {
                 frameScheduled = false
-                if (!canRenderNow()) return
+                if (!hasValidSurface()) return
+                val paused = isPausedByLockOrAod()
+                if (paused && hasDrawnCurrentSurface) return
                 drawOneFrame()
-                if (renderer.needsNextFrame() && canRenderNow()) {
+                hasDrawnCurrentSurface = true
+                if (!paused && renderer.needsNextFrame()) {
                     scheduleNextOnGlThread()
                 }
             }
@@ -152,11 +158,8 @@ class DotWallService : WallpaperService() {
                 WallPrefs.config.collect { cfg ->
                     glHandler?.post {
                         renderer.applyConfig(cfg)
-                        if (canRenderNow()) {
-                            requestSingleOrLoopFrame()
-                        } else {
-                            cancelChoreographer()
-                        }
+                        hasDrawnCurrentSurface = false
+                        requestSingleOrLoopFrame()
                     }
                 }
             }
@@ -167,9 +170,10 @@ class DotWallService : WallpaperService() {
             glHandler?.post {
                 initEgl(holder)
                 surfaceReady = eglSurface != EGL14.EGL_NO_SURFACE
+                hasDrawnCurrentSurface = false
                 if (surfaceReady) {
                     renderer.onSurfaceCreated(null, null)
-                    if (canRenderNow()) requestSingleOrLoopFrame()
+                    requestSingleOrLoopFrame()
                 }
             }
         }
@@ -181,7 +185,15 @@ class DotWallService : WallpaperService() {
             glHandler?.post {
                 if (surfaceReady) {
                     renderer.onSurfaceChanged(null, surfaceW, surfaceH)
-                    if (canRenderNow()) requestSingleOrLoopFrame()
+                    hasDrawnCurrentSurface = false
+                    // Always paint at least one static frame on surface creation/resize so Lock Screen never shows blank black
+                    drawOneFrame()
+                    hasDrawnCurrentSurface = true
+                    if (visible && !isPausedByLockOrAod() && renderer.needsNextFrame()) {
+                        scheduleNextOnGlThread()
+                    } else {
+                        cancelChoreographer()
+                    }
                 }
             }
         }
@@ -190,7 +202,7 @@ class DotWallService : WallpaperService() {
             super.onVisibilityChanged(visible)
             this.visible = visible
             glHandler?.post {
-                if (visible && canRenderNow()) {
+                if (visible) {
                     requestSingleOrLoopFrame()
                 } else {
                     cancelChoreographer()
@@ -217,7 +229,7 @@ class DotWallService : WallpaperService() {
                     val normX = (event.x / surfaceW.coerceAtLeast(1)).coerceIn(0f, 1f)
                     glHandler?.post {
                         renderer.onTouchDrag(normX, dx, dy, isWallpaperTouch = true)
-                        if (canRenderNow()) requestSingleOrLoopFrame()
+                        requestSingleOrLoopFrame()
                     }
                 }
                 MotionEvent.ACTION_UP -> {
@@ -225,7 +237,7 @@ class DotWallService : WallpaperService() {
                         val normX = (event.x / surfaceW.coerceAtLeast(1)).coerceIn(0f, 1f)
                         glHandler?.post {
                             renderer.onTapImpulse(normX, isWallpaperTouch = true)
-                            if (canRenderNow()) requestSingleOrLoopFrame()
+                            requestSingleOrLoopFrame()
                         }
                     }
                 }
@@ -238,6 +250,7 @@ class DotWallService : WallpaperService() {
             glHandler?.post {
                 cancelChoreographer()
                 surfaceReady = false
+                hasDrawnCurrentSurface = false
                 renderer.release()
                 destroyEgl()
             }
@@ -257,25 +270,36 @@ class DotWallService : WallpaperService() {
             super.onDestroy()
         }
 
-        private fun canRenderNow(): Boolean {
-            if (!visible || !surfaceReady || eglSurface == EGL14.EGL_NO_SURFACE) return false
+        private fun hasValidSurface(): Boolean =
+            visible && surfaceReady && eglSurface != EGL14.EGL_NO_SURFACE
+
+        private fun isPausedByLockOrAod(): Boolean {
             val cfg: WallConfig = WallPrefs.config.value
-            if (cfg.pauseOnLockAndAod) {
-                val interactive = runCatching { power?.isInteractive ?: true }.getOrDefault(true)
-                if (!interactive) return false
-                // In wallpaper preview picker, allow rendering; on actual lockscreen when keyguard locked, pause!
-                if (!isPreview && runCatching { keyguard?.isKeyguardLocked ?: false }.getOrDefault(false)) {
-                    return false
-                }
+            if (!cfg.pauseOnLockAndAod) return false
+            val interactive = runCatching { power?.isInteractive ?: true }.getOrDefault(true)
+            if (!interactive) return true
+            if (!isPreview && runCatching { keyguard?.isKeyguardLocked ?: false }.getOrDefault(false)) {
+                return true
             }
-            return true
+            return false
         }
 
         private fun requestSingleOrLoopFrame() {
-            if (!canRenderNow()) return
+            if (!hasValidSurface()) {
+                cancelChoreographer()
+                return
+            }
+            val paused = isPausedByLockOrAod()
+            if (paused && hasDrawnCurrentSurface) {
+                cancelChoreographer()
+                return
+            }
             drawOneFrame()
-            if (renderer.needsNextFrame()) {
+            hasDrawnCurrentSurface = true
+            if (!paused && renderer.needsNextFrame()) {
                 scheduleNextOnGlThread()
+            } else {
+                cancelChoreographer()
             }
         }
 
