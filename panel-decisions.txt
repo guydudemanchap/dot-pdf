@@ -1,0 +1,40 @@
+12-09 13:05:56.588  2549  2549 I DotPanel: closed by outside touch
+12-09 13:05:56.588  2549  2549 I DotPanel: detached immediately
+12-09 13:06:15.203  2549  2549 I DotPanel: opened by tap
+12-09 13:07:55.348  2549  2549 I DotPanel: closed by outside touch
+12-09 13:07:55.348  2549  2549 I DotPanel: detached immediately
+12-09 13:08:13.708  2549  2549 I DotPanel: closed by outside touch
+12-09 13:08:13.710  2549  2549 I DotPanel: detached immediately
+12-09 13:08:18.403  2549  2549 I DotPanel: opened by tap
+12-09 13:08:35.336  2549  2549 I DotPanel: closed by outside touch
+12-09 13:08:35.336  2549  2549 I DotPanel: detached immediately
+12-09 13:08:43.874  2549  2549 I DotPanel: opened by tap
+12-09 13:09:01.462  2549  2549 I DotPanel: closed by outside touch
+12-09 13:09:01.462  2549  2549 I DotPanel: detached immediately
+12-09 13:09:04.105  2549  2549 I DotPanel: opened by tap
+12-09 13:09:04.399  2549  2549 I DotPanel: closed by outside touch
+12-09 13:09:04.399  2549  2549 I DotPanel: detached immediately
+12-09 13:09:07.495  2549  2549 I DotPanel: opened by tap
+12-09 13:09:26.545  2549  2549 I DotPanel: closed by outside touch
+12-09 13:09:26.546  2549  2549 I DotPanel: detached immediately
+12-09 13:09:33.069  2549  2549 I DotPanel: opened by tap
+12-09 13:09:50.190  2549  2549 I DotPanel: closed by outside touch
+12-09 13:09:50.191  2549  2549 I DotPanel: detached immediately
+12-09 13:10:00.506  2549  2549 I DotPanel: opened by tap
+12-09 13:10:19.495  2549  2549 I DotPanel: closed by outside touch
+12-09 13:10:19.495  2549  2549 I DotPanel: detached immediately
+12-09 13:10:25.029  2549  2549 I DotPanel: opened by tap
+12-09 13:10:46.259  2549  2549 I DotPanel: closed by outside touch
+12-09 13:10:46.259  2549  2549 I DotPanel: detached immediately
+12-09 13:10:56.673  2549  2549 I DotPanel: opened by tap
+12-09 13:10:57.524  2549  2549 I DotPanel: closed by outside touch
+12-09 13:10:57.524  2549  2549 I DotPanel: detached immediately
+12-09 13:11:14.147  2549  2549 I DotPanel: opened by tap
+12-09 13:11:15.062  2549  2549 I DotPanel: closed by outside touch
+12-09 13:11:15.062  2549  2549 I DotPanel: detached immediately
+12-09 13:11:43.375  2549  2549 I DotPanel: opened by tap
+12-09 13:11:43.583  2549  2549 I DotPanel: closed by outside touch
+12-09 13:11:43.583  2549  2549 I DotPanel: detached immediately
+12-09 13:12:34.974  2549  2549 I DotPanel: opened by tap
+12-09 13:12:35.843  2549  2549 I DotPanel: closed by outside touch
+12-09 13:12:35.843  2549  2549 I DotPanel: detached immediately
