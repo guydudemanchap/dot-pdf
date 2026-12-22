@@ -1,0 +1,28 @@
+12-22 18:07:35.026  2558  2558 I DotPanel: closed by outside touch
+12-22 18:07:35.026  2558  2558 I DotPanel: detached immediately
+12-22 18:07:37.493  2558  2558 I DotPanel: closed by outside touch
+12-22 18:07:37.493  2558  2558 I DotPanel: detached immediately
+12-22 18:07:42.141  2558  2558 I DotPanel: opened by tap
+12-22 18:07:43.672  2558  2558 I DotPanel: closed by outside touch
+12-22 18:07:43.673  2558  2558 I DotPanel: detached immediately
+12-22 18:07:50.988  2558  2558 I DotPanel: opened by tap
+12-22 18:07:52.589  2558  2558 I DotPanel: closed by outside touch
+12-22 18:07:52.589  2558  2558 I DotPanel: detached immediately
+12-22 18:07:56.988  2558  2558 I DotPanel: opened by tap
+12-22 18:07:58.611  2558  2558 I DotPanel: closed by outside touch
+12-22 18:07:58.611  2558  2558 I DotPanel: detached immediately
+12-22 18:08:04.297  2558  2558 I DotPanel: opened by tap
+12-22 18:08:05.937  2558  2558 I DotPanel: closed by outside touch
+12-22 18:08:05.937  2558  2558 I DotPanel: detached immediately
+12-22 18:08:12.520  2558  2558 I DotPanel: opened by tap
+12-22 18:08:14.271  2558  2558 I DotPanel: closed by outside touch
+12-22 18:08:14.271  2558  2558 I DotPanel: detached immediately
+12-22 18:08:17.825  2558  2558 I DotPanel: opened by tap
+12-22 18:08:20.355  2558  2558 I DotPanel: closed by outside touch
+12-22 18:08:20.355  2558  2558 I DotPanel: detached immediately
+12-22 18:08:26.865  2558  2558 I DotPanel: opened by tap
+12-22 18:08:27.165  2558  2558 I DotPanel: closed by outside touch
+12-22 18:08:27.165  2558  2558 I DotPanel: detached immediately
+12-22 18:08:40.704  2558  2558 I DotPanel: opened by tap
+12-22 18:08:41.244  2558  2558 I DotPanel: closed by outside touch
+12-22 18:08:41.244  2558  2558 I DotPanel: detached immediately
