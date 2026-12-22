@@ -81,6 +81,13 @@ data class PanelConfig(
     val tall: Set<ToolId> = setOf(ToolId.RULER, ToolId.CONVERTER),
 )
 
+data class PillConfig(
+    val enabled: Boolean = true,
+    val hideInLandscape: Boolean = true,
+    /** Fine vertical offset in dp relative to the display cutout center. */
+    val yOffsetDp: Int = 0,
+)
+
 data class Place(val name: String, val lat: Double, val lon: Double, val time: Long)
 
 inline fun <reified E : Enum<E>> enumOr(name: String?, fallback: E): E =
@@ -92,6 +99,7 @@ object Settings {
 
     val style = MutableStateFlow(ToolStyle())
     val panel = MutableStateFlow(PanelConfig())
+    val pill = MutableStateFlow(PillConfig())
     val counter = MutableStateFlow(0)
     val counterStep = MutableStateFlow(1)
     val places = MutableStateFlow<List<Place>>(emptyList())
@@ -161,6 +169,12 @@ object Settings {
                 .putString("p.tall", tall.joinToString(",") { it.name })
                 .apply()
         }
+        val pd = PillConfig()
+        pill.value = PillConfig(
+            enabled = p.getBoolean("pill.enabled", pd.enabled),
+            hideInLandscape = p.getBoolean("pill.hideLandscape", pd.hideInLandscape),
+            yOffsetDp = p.getInt("pill.yOffsetDp", pd.yOffsetDp).coerceIn(-12, 24),
+        )
         counter.value = p.getInt("counter", 0)
         counterStep.value = p.getInt("counterStep", 1)
         compassTarget.value = p.getInt("compassTarget", -1)
@@ -219,6 +233,16 @@ object Settings {
             putBoolean("p.touchTick", c.touchTick)
             putBoolean("p.holdTorch", c.holdForTorch)
             putString("p.tall", c.tall.joinToString(",") { it.name })
+        }
+    }
+
+    fun updatePill(f: (PillConfig) -> PillConfig) {
+        val c = f(pill.value)
+        pill.value = c
+        edit {
+            putBoolean("pill.enabled", c.enabled)
+            putBoolean("pill.hideLandscape", c.hideInLandscape)
+            putInt("pill.yOffsetDp", c.yOffsetDp)
         }
     }
 

@@ -67,11 +67,17 @@ import app.dottools.ui.Touch
 import kotlin.math.roundToInt
 
 @Composable
-fun PanelSettingsScreen(onBack: () -> Unit, requestPermissions: (Array<String>) -> Unit, onPanelToggle: (Boolean) -> Unit) {
+fun PanelSettingsScreen(
+    onBack: () -> Unit,
+    requestPermissions: (Array<String>) -> Unit,
+    onPanelToggle: (Boolean) -> Unit,
+    onPillToggle: (Boolean) -> Unit,
+) {
     val p = LocalPalette.current
     val context = LocalContext.current
     val view = LocalView.current
     val cfg by Settings.panel.collectAsState()
+    val pillCfg by Settings.pill.collectAsState()
     val tick = PermissionTick.value
     val canDraw = remember(tick) { Settings.canDrawOverlays(context) }
     val location = rememberGranted(Manifest.permission.ACCESS_FINE_LOCATION)
@@ -80,7 +86,7 @@ fun PanelSettingsScreen(onBack: () -> Unit, requestPermissions: (Array<String>) 
     fun update(f: (PanelConfig) -> PanelConfig) = Settings.updatePanel(f)
 
     Column(Modifier.fillMaxSize().background(p.bg).statusBarsPadding().navigationBarsPadding()) {
-        ScreenHeader("EDGE PANEL", onBack)
+        ScreenHeader("OVERLAYS", onBack)
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -90,16 +96,36 @@ fun PanelSettingsScreen(onBack: () -> Unit, requestPermissions: (Array<String>) 
                 SettingRow("Edge panel", if (cfg.enabled) "Swipe in from the handle over any app" else "Off") {
                     DotSwitch(cfg.enabled, "Edge panel", onPanelToggle)
                 }
+                SettingRow("Dot Pill · Stash & Portal", if (pillCfg.enabled) "Drop text, images & files around the punch-hole" else "Off") {
+                    DotSwitch(pillCfg.enabled, "Dot Pill", onPillToggle)
+                }
             }
-            if (cfg.enabled && !canDraw) {
+            if ((cfg.enabled || pillCfg.enabled) && !canDraw) {
                 Card(Modifier.border(1.dp, p.accent, app.dottools.ui.Corner)) {
-                    Body("Let Dot Tools appear over other apps, so the panel can slide in anywhere.", size = 14.sp)
+                    Body("Let Dot Tools appear over other apps, so the Dot Pill and Edge panel work anywhere.", size = 14.sp)
                     Spacer(Modifier.height(12.dp))
                     DotButton("Open the setting", primary = true) {
                         context.startActivity(
                             Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                         )
+                    }
+                }
+            }
+
+            Label("DOT PILL", Modifier.padding(top = 8.dp))
+            Card {
+                Control("Punch-hole offset", "${if (pillCfg.yOffsetDp >= 0) "+" else ""}${pillCfg.yOffsetDp} dp") {
+                    DotSlider(
+                        value = (pillCfg.yOffsetDp + 12f) / 36f,
+                        onChange = { f -> Settings.updatePill { it.copy(yOffsetDp = (-12 + f * 36).roundToInt()) } },
+                        steps = 36,
+                        description = "Dot Pill vertical offset",
+                    )
+                }
+                SettingRow("Hide Pill in landscape", "Stays out of the way in full-screen videos and games") {
+                    DotSwitch(pillCfg.hideInLandscape, "Hide Pill in landscape") { v ->
+                        Settings.updatePill { it.copy(hideInLandscape = v) }
                     }
                 }
             }

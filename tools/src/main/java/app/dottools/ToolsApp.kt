@@ -6,6 +6,7 @@ import app.dottools.data.Settings
 import app.dottools.engine.CountdownTimer
 import app.dottools.engine.Metronome
 import app.dottools.engine.Stopwatch
+import app.dottools.pill.PillStashRepository
 import app.dottools.sensors.Torch
 
 class ToolsApp : Application() {
@@ -13,6 +14,7 @@ class ToolsApp : Application() {
         super.onCreate()
         CrashLog.install(this)
         Settings.init(this)
+        PillStashRepository.init(this)
         Torch.init(this)
         Metronome.init(this)
         CountdownTimer.init(this)

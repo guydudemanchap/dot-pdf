@@ -50,9 +50,12 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import app.dottools.MainActivity
 import app.dottools.R
 import app.dottools.data.PanelConfig
+import app.dottools.data.PillConfig
 import app.dottools.data.Settings
 import app.dottools.data.Side
 import app.dottools.data.ToolId
+import app.dottools.pill.PillOverlayController
+import app.dottools.pill.PillStashRepository
 import app.dottools.sensors.Torch
 import app.dottools.ui.Haptics
 import app.dottools.ui.Touch
@@ -80,8 +83,8 @@ class PanelState(first: ToolId) {
 }
 
 /**
- * The edge panel. Two windows: a slim handle that lives on the screen edge, and a full-screen
- * window that exists only while the panel is out, so nothing covers other apps the rest of the time.
+ * Unified overlay service for Dot Tools: hosts both the edge panel (handle + slide-out panel)
+ * and the Dot Pill Stash & Portal anchored around the center display cutout.
  */
 class PanelService : LifecycleService(), SavedStateRegistryOwner {
     private val saved = SavedStateRegistryController.create(this)
@@ -89,6 +92,7 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
 
     private lateinit var windowContext: Context
     private lateinit var wm: WindowManager
+    private lateinit var pillController: PillOverlayController
     private val ui = CoroutineScope(SupervisorJob() + AndroidUiDispatcher.Main)
     private val state = PanelState(firstTool(Settings.panel.value))
     private var handle: ComposeView? = null
@@ -100,7 +104,10 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
     private var landscape = false
 
     private val screenOff = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = closeNow()
+        override fun onReceive(context: Context, intent: Intent) {
+            closeNow()
+            if (::pillController.isInitialized) pillController.closeTrayNow()
+        }
     }
 
     override fun onCreate() {
@@ -108,6 +115,7 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         saved.performAttach()
         saved.performRestore(null)
         super.onCreate()
+        PillStashRepository.init(this)
         windowContext = if (Build.VERSION.SDK_INT >= 30) {
             val display = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
             createDisplayContext(display).createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
@@ -115,26 +123,41 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
             this
         }
         wm = windowContext.getSystemService(WindowManager::class.java)
+        pillController = PillOverlayController(
+            serviceContext = this,
+            windowContext = windowContext,
+            wm = wm,
+            lifecycleOwner = this,
+            savedStateOwner = this,
+            uiScope = ui,
+        )
         landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         createChannel()
         ContextCompat.registerReceiver(this, screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
-        // Every change made in the app shows up on the handle straight away.
+        // Every change made in the app shows up on the handle and Dot Pill straight away.
         lifecycleScope.launch { Settings.panel.collect { apply(it) } }
+        lifecycleScope.launch { Settings.pill.collect { applyPill(it) } }
+        lifecycleScope.launch { PillStashRepository.items.collect { pillController.onItemsChanged(it) } }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         if (intent?.action == ACTION_STOP) {
             Settings.updatePanel { it.copy(enabled = false) }
+            Settings.updatePill { it.copy(enabled = false) }
             stopSelf()
             return START_NOT_STICKY
         }
         goForeground(intent?.getBooleanExtra(EXTRA_FROM_APP, false) == true)
-        if (!Settings.canDrawOverlays(this) || !Settings.panel.value.enabled) {
+        if (!Settings.canDrawOverlays(this) || (!Settings.panel.value.enabled && !Settings.pill.value.enabled)) {
             stopSelf()
             return START_NOT_STICKY
         }
         apply(Settings.panel.value)
+        applyPill(Settings.pill.value)
+        if (intent?.getBooleanExtra(EXTRA_PULSE_PILL, false) == true) {
+            pillController.pulseConfirmation()
+        }
         return START_STICKY
     }
 
@@ -143,13 +166,16 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         landscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
         Log.i(TAG, "configuration changed")
         closeNow()
+        pillController.closeTrayNow()
         apply(Settings.panel.value)
+        applyPill(Settings.pill.value)
     }
 
     override fun onDestroy() {
         if (current === this) current = null
         closeNow()
         removeHandle()
+        if (::pillController.isInitialized) pillController.detach()
         try {
             unregisterReceiver(screenOff)
         } catch (_: Exception) {
@@ -209,10 +235,22 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         )
         val stop = PendingIntent.getService(this, 2, Intent(this, PanelService::class.java).setAction(ACTION_STOP), flags)
         val side = if (Settings.panel.value.side == Side.RIGHT) "right" else "left"
+        val panelOn = Settings.panel.value.enabled
+        val pillOn = Settings.pill.value.enabled
+        val title = when {
+            panelOn && pillOn -> "Dot Pill & Edge panel are on"
+            pillOn -> "Dot Pill is on"
+            else -> "Edge panel is on"
+        }
+        val text = when {
+            panelOn && pillOn -> "Drop onto the top Pill or swipe in from the $side edge."
+            pillOn -> "Drag text, images, or files onto the top Pill to stash."
+            else -> "Swipe in from the $side edge. Tap here to customise it."
+        }
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notif)
-            .setContentTitle("Edge panel is on")
-            .setContentText("Swipe in from the $side edge. Tap here to customise it.")
+            .setContentTitle(title)
+            .setContentText(text)
             .setContentIntent(open)
             .addAction(0, "Turn off", stop)
             .setOngoing(true)
@@ -274,6 +312,7 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         if (!cfg.enabled || !Settings.canDrawOverlays(this) || (cfg.hideInLandscape && landscape)) {
             closeNow()
             removeHandle()
+            if (!cfg.enabled && !Settings.pill.value.enabled) stopSelf()
             return
         }
         val lp = handleParams(cfg)
@@ -297,6 +336,13 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
             handle = v
         } catch (_: Exception) {
             v.disposeComposition()
+        }
+    }
+
+    private fun applyPill(cfg: PillConfig) {
+        pillController.apply(cfg, landscape)
+        if (!cfg.enabled && !Settings.panel.value.enabled) {
+            stopSelf()
         }
     }
 
@@ -514,6 +560,28 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
             if (s != null) s.actions.pick(tool) else Settings.updatePanel { it.copy(lastTool = tool) }
         }
 
+        fun qaPillToggleTray() {
+            val s = current ?: return
+            s.ui.launch { s.pillController.actions.toggleTray() }
+        }
+
+        fun qaPillCloseTray() {
+            val s = current ?: return
+            s.ui.launch { s.pillController.actions.closeTray() }
+        }
+
+        fun qaPillCatchClipboard() {
+            val s = current ?: return
+            s.ui.launch { s.pillController.actions.catchClipboard() }
+        }
+
+        /** Triggers the Pill confirmation pulse + haptic if the overlay service is currently running. */
+        fun notifyPillStashed(): Boolean {
+            val s = current ?: return false
+            s.ui.launch { s.pillController.pulseConfirmation() }
+            return true
+        }
+
         private const val TAG = "DotPanel"
         private const val CHANNEL = "panel"
         private const val NOTE_ID = 7
@@ -522,6 +590,7 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         private const val FLING = 1.4f
         const val ACTION_STOP = "app.dottools.action.STOP_PANEL"
         const val EXTRA_FROM_APP = "fromApp"
+        const val EXTRA_PULSE_PILL = "pulsePill"
 
         /** Which foreground types the running panel holds, so it can tell when GPS or sound can't run in it yet. */
         val liveTypes = MutableStateFlow(0)
@@ -529,10 +598,14 @@ class PanelService : LifecycleService(), SavedStateRegistryOwner {
         fun firstTool(cfg: PanelConfig): ToolId =
             if (cfg.lastTool in cfg.tools) cfg.lastTool else cfg.tools.firstOrNull() ?: ToolId.COMPASS
 
-        fun start(context: Context, fromApp: Boolean) {
-            if (!Settings.panel.value.enabled || !Settings.canDrawOverlays(context)) return
+        fun start(context: Context, fromApp: Boolean, pulsePill: Boolean = false) {
+            val anyEnabled = Settings.panel.value.enabled || Settings.pill.value.enabled
+            if (!anyEnabled || !Settings.canDrawOverlays(context)) return
             try {
-                ContextCompat.startForegroundService(context, Intent(context, PanelService::class.java).putExtra(EXTRA_FROM_APP, fromApp))
+                val intent = Intent(context, PanelService::class.java)
+                    .putExtra(EXTRA_FROM_APP, fromApp)
+                    .putExtra(EXTRA_PULSE_PILL, pulsePill)
+                ContextCompat.startForegroundService(context, intent)
             } catch (_: Exception) {
             }
         }

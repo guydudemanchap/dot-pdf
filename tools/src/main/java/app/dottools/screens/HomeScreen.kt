@@ -51,6 +51,8 @@ import kotlinx.coroutines.delay
 import app.dottools.data.CrashLog
 import app.dottools.data.Settings
 import app.dottools.data.ToolId
+import app.dottools.pill.PillStashRepository
+import app.dottools.pill.PillTokens
 import app.dottools.sensors.Torch
 import app.dottools.sensors.rememberHeading
 import app.dottools.sensors.rememberLux
@@ -77,9 +79,12 @@ fun HomeScreen(
     onPanel: () -> Unit,
     onStyle: () -> Unit,
     onPanelToggle: (Boolean) -> Unit,
+    onPillToggle: (Boolean) -> Unit,
 ) {
     val p = LocalPalette.current
     val panel by Settings.panel.collectAsState()
+    val pill by Settings.pill.collectAsState()
+    val stashed by PillStashRepository.items.collectAsState()
     val style by Settings.style.collectAsState()
     val view = LocalView.current
     val context = LocalContext.current
@@ -128,6 +133,48 @@ fun HomeScreen(
                         }
                         DotButton("Dismiss") { CrashLog.clear(context) }
                     }
+                }
+            }
+        }
+        // Dot Pill Stash & Portal card.
+        item(span = { GridItemSpan(2) }) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(Corner)
+                    .background(PillTokens.Obsidian)
+                    .border(1.dp, if (pill.enabled) PillTokens.NothingRed else p.line, Corner)
+                    .clickable(onClick = onPanel)
+                    .padding(16.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(if (pill.enabled) PillTokens.NothingRed.copy(alpha = 0.2f) else p.raise),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(if (pill.enabled) PillTokens.NothingRed else p.muted),
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Title("Dot Pill · Stash & Portal", color = PillTokens.WarmBone)
+                        Label(
+                            if (pill.enabled) {
+                                if (stashed.isNotEmpty()) "● ${stashed.size} STASHED · DRAG IN OR OUT" else "ACTIVE AT PUNCH-HOLE"
+                            } else {
+                                "OFF"
+                            },
+                            color = if (stashed.isNotEmpty()) PillTokens.NothingRed else p.muted,
+                        )
+                    }
+                    DotSwitch(pill.enabled, "Dot Pill", onPillToggle)
                 }
             }
         }

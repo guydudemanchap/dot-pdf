@@ -80,24 +80,37 @@ class MainActivity : ComponentActivity() {
         intent.removeExtra(EXTRA_SCREEN)
     }
 
-    /** Start or stop the panel to match the switch. Started from here, it can also use GPS and the mic. */
+    /** Start or stop the overlay service to match the Edge Panel / Dot Pill switches. */
     private fun syncPanel() {
-        if (Settings.panel.value.enabled && Settings.canDrawOverlays(this)) {
+        val wantOverlay = Settings.panel.value.enabled || Settings.pill.value.enabled
+        if (wantOverlay && Settings.canDrawOverlays(this)) {
             PanelService.start(this, fromApp = true)
         } else {
             PanelService.stop(this)
         }
     }
 
+    private fun requestOverlayPermission() {
+        try {
+            startActivity(Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+        } catch (_: Exception) {
+            startActivity(Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION))
+        }
+    }
+
     private fun togglePanel(on: Boolean) {
         Settings.updatePanel { it.copy(enabled = on) }
         if (on && !Settings.canDrawOverlays(this)) {
-            // Straight to the one switch Android needs. When you come back, the handle appears.
-            try {
-                startActivity(Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-            } catch (_: Exception) {
-                startActivity(Intent(AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION))
-            }
+            requestOverlayPermission()
+            return
+        }
+        syncPanel()
+    }
+
+    private fun togglePill(on: Boolean) {
+        Settings.updatePill { it.copy(enabled = on) }
+        if (on && !Settings.canDrawOverlays(this)) {
+            requestOverlayPermission()
             return
         }
         syncPanel()
@@ -123,9 +136,15 @@ class MainActivity : ComponentActivity() {
                         onPanel = { route.value = Route.Panel },
                         onStyle = { route.value = Route.Style },
                         onPanelToggle = ::togglePanel,
+                        onPillToggle = ::togglePill,
                     )
                     is Route.Tool -> ToolScreen(r.id, onBack = home, requestPermissions = { ask.launch(it) })
-                    Route.Panel -> PanelSettingsScreen(onBack = home, requestPermissions = { ask.launch(it) }, onPanelToggle = ::togglePanel)
+                    Route.Panel -> PanelSettingsScreen(
+                        onBack = home,
+                        requestPermissions = { ask.launch(it) },
+                        onPanelToggle = ::togglePanel,
+                        onPillToggle = ::togglePill,
+                    )
                     Route.Style -> StyleScreen(onBack = home)
                 }
             }

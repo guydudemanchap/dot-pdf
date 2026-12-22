@@ -48,13 +48,29 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".pill.ProcessTextActivity"
+            android:exported="true"
+            android:label="→ Dot Pill"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:finishOnTaskLaunch="true">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
         <service
             android:name=".panel.PanelService"
             android:exported="false"
             android:foregroundServiceType="specialUse|location|microphone">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="An edge panel of quick tools (compass, level, torch) that the user pulls in from the side of the screen over any app." />
+                android:value="An edge panel of quick tools (compass, level, torch) and the Dot Pill cross-app Stash and Portal overlay anchored around the display cutout." />
         </service>
 
         <!-- Keeps the metronome playing with the screen off. Ends when the metronome stops. -->
@@ -71,6 +87,16 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Flashes the torch as an emergency signal (SOS or a Morse message) the user started, until they stop it, including with the screen off." />
         </service>
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.pill.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/pill_file_paths" />
+        </provider>
 
         <receiver
             android:name=".engine.TimerReceiver"
