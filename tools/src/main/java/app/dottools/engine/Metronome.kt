@@ -119,6 +119,7 @@ object Metronome {
 
     fun toggle(context: Context) = if (running.value) stop() else start(context)
 
+    @Synchronized
     fun start(context: Context) {
         if (running.value) return
         val g = generation.incrementAndGet()
@@ -131,6 +132,7 @@ object Metronome {
         MetronomeService.start(app)
     }
 
+    @Synchronized
     fun stop() {
         generation.incrementAndGet()
         running.value = false

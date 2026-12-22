@@ -16,6 +16,7 @@ import androidx.lifecycle.lifecycleScope
 import app.dottools.MainActivity
 import app.dottools.R
 import app.dottools.data.ToolId
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
@@ -24,6 +25,7 @@ import kotlinx.coroutines.launch
  */
 class SignalService : LifecycleService() {
     private var wake: PowerManager.WakeLock? = null
+    private var watch: Job? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
@@ -47,7 +49,9 @@ class SignalService : LifecycleService() {
                     // A safety net: never hold the phone awake for more than three hours.
                     acquire(3 * 60 * 60 * 1000L)
                 }
-            lifecycleScope.launch {
+        }
+        if (watch == null || watch?.isActive != true) {
+            watch = lifecycleScope.launch {
                 Torch.sos.collect { on -> if (!on) finish() }
             }
         }
@@ -55,6 +59,8 @@ class SignalService : LifecycleService() {
     }
 
     private fun finish() {
+        watch?.cancel()
+        watch = null
         try {
             wake?.takeIf { it.isHeld }?.release()
         } catch (_: Exception) {
@@ -68,10 +74,13 @@ class SignalService : LifecycleService() {
     }
 
     override fun onDestroy() {
+        watch?.cancel()
+        watch = null
         try {
             wake?.takeIf { it.isHeld }?.release()
         } catch (_: Exception) {
         }
+        wake = null
         super.onDestroy()
     }
 

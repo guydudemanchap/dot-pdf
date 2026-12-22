@@ -119,6 +119,11 @@ object CountdownTimer {
     fun resume(context: Context) {
         val s = state.value
         if (s.phase != Phase.PAUSED) return
+        if (s.remaining <= 0L) {
+            set(context, s.copy(phase = Phase.RUNNING, endAt = System.currentTimeMillis()))
+            ring(context)
+            return
+        }
         val end = System.currentTimeMillis() + s.remaining
         set(context, s.copy(phase = Phase.RUNNING, endAt = end))
         schedule(context, end)
@@ -334,7 +339,7 @@ object Stopwatch {
             startedAt = p.getLong("sw.startedAt", 0L),
             startedWall = p.getLong("sw.startedWall", 0L),
             banked = p.getLong("sw.banked", 0L),
-            laps = p.getString("sw.laps", "")!!.split(',').mapNotNull { it.toLongOrNull() },
+            laps = p.getString("sw.laps", "").orEmpty().split(',').mapNotNull { it.toLongOrNull() },
         )
         val up = android.os.SystemClock.elapsedRealtime()
         if (s.running && s.startedAt > up) {

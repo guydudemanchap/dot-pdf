@@ -33,6 +33,7 @@ object TextLayer {
     }
 
     private fun box(points: List<Pair<Float, Float>>, w: Float, h: Float, rot: Int): NormRect? {
+        if (w <= 0f || h <= 0f) return null
         var minU = Float.MAX_VALUE
         var minV = Float.MAX_VALUE
         var maxU = -Float.MAX_VALUE
@@ -117,6 +118,7 @@ object TextLayer {
 
     /** The letter a dragged handle should snap to; prefers staying on the same line. */
     fun closest(gl: List<Glyph>, x: Float, y: Float): Int {
+        if (gl.isEmpty()) return -1
         var best = 0
         var bestD = Float.MAX_VALUE
         gl.forEachIndexed { i, g ->
@@ -131,6 +133,7 @@ object TextLayer {
 
     /** The whole word around letter [i]. */
     fun word(gl: List<Glyph>, i: Int): IntRange {
+        if (gl.isEmpty() || i !in gl.indices) return IntRange.EMPTY
         var s = i
         while (s > 0 && gl[s].before.isEmpty()) s--
         var e = i
@@ -139,6 +142,7 @@ object TextLayer {
     }
 
     fun text(gl: List<Glyph>, s: Int, e: Int): String = buildString {
+        if (gl.isEmpty() || s > e) return@buildString
         for (k in s..e) {
             val g = gl.getOrNull(k) ?: continue
             if (k > s) append(g.before)
@@ -146,8 +150,11 @@ object TextLayer {
         }
     }
 
-    fun wordCount(gl: List<Glyph>, s: Int, e: Int): Int =
-        1 + (s + 1..e).count { k -> gl.getOrNull(k)?.before?.isNotEmpty() == true }
+    fun wordCount(gl: List<Glyph>, s: Int, e: Int): Int {
+        if (gl.isEmpty() || s > e || s !in gl.indices) return 0
+        val end = e.coerceAtMost(gl.lastIndex)
+        return 1 + (s + 1..end).count { k -> gl.getOrNull(k)?.before?.isNotEmpty() == true }
+    }
 
     /** One rectangle per line of the selection, for drawing and for highlights. */
     fun lineRects(gl: List<Glyph>, s: Int, e: Int): List<NormRect> {

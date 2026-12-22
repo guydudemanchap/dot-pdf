@@ -27,7 +27,10 @@ class Speaker(context: Context) : TextToSpeech.OnInitListener {
             }
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) {
-                main.post { if (utteranceId?.startsWith("last-") == true) onDone?.invoke() }
+                if (utteranceId?.startsWith("last-") == true) {
+                    val s = utteranceId.removePrefix("last-").toIntOrNull()
+                    main.post { if (s == session) onDone?.invoke() }
+                }
             }
         })
         pending?.let { (text, done) -> pending = null; speak(text, done) }
@@ -42,7 +45,7 @@ class Speaker(context: Context) : TextToSpeech.OnInitListener {
         }
         session++
         onDone = done
-        val parts = chunks(text, (TextToSpeech.getMaxSpeechInputLength() - 100).coerceIn(200, 3800))
+        val parts = splitChunks(text, (TextToSpeech.getMaxSpeechInputLength() - 100).coerceIn(200, 3800))
         if (parts.isEmpty()) {
             done()
             return
@@ -65,19 +68,22 @@ class Speaker(context: Context) : TextToSpeech.OnInitListener {
         tts.shutdown()
     }
 
-    private fun chunks(text: String, max: Int): List<String> {
-        val clean = text.replace(Regex("-\\s*\\n\\s*"), "").replace(Regex("\\s+"), " ").trim()
-        if (clean.isEmpty()) return emptyList()
-        val out = ArrayList<String>()
-        var rest = clean
-        while (rest.length > max) {
-            val cut = rest.lastIndexOf(". ", max).takeIf { it > max / 3 }?.plus(1)
-                ?: rest.lastIndexOf(' ', max).takeIf { it > max / 3 }
-                ?: max
-            out.add(rest.substring(0, cut).trim())
-            rest = rest.substring(cut).trim()
+    companion object {
+        fun splitChunks(text: String, max: Int): List<String> {
+            val safeMax = max.coerceAtLeast(1)
+            val clean = text.replace(Regex("-\\s*\\n\\s*"), "").replace(Regex("\\s+"), " ").trim()
+            if (clean.isEmpty()) return emptyList()
+            val out = ArrayList<String>()
+            var rest = clean
+            while (rest.length > safeMax) {
+                val cut = rest.lastIndexOf(". ", safeMax).takeIf { it > safeMax / 3 }?.plus(1)
+                    ?: rest.lastIndexOf(' ', safeMax).takeIf { it > safeMax / 3 }
+                    ?: safeMax
+                out.add(rest.substring(0, cut).trim())
+                rest = rest.substring(cut).trim()
+            }
+            if (rest.isNotEmpty()) out.add(rest)
+            return out
         }
-        if (rest.isNotEmpty()) out.add(rest)
-        return out
     }
 }

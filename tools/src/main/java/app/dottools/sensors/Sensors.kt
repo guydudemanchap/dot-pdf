@@ -313,7 +313,8 @@ fun rememberSound(active: Boolean, resetKey: Int): State<SoundReading?> {
                 rec.startRecording()
                 while (isActive) {
                     val read = rec.read(buf, 0, buf.size)
-                    if (read <= 0) continue
+                    if (read < 0) break
+                    if (read == 0) continue
                     var acc = 0.0
                     for (i in 0 until read) {
                         val s = buf[i].toDouble()

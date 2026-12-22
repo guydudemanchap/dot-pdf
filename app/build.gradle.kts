@@ -76,4 +76,6 @@ dependencies {
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     // Camera document scanner with edge detection (Google Play services)
     implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
+
+    testImplementation("junit:junit:4.13.2")
 }

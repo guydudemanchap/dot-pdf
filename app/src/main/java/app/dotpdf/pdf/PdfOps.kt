@@ -211,12 +211,16 @@ object PdfOps {
 
     private fun drawStamp(doc: PDDocument, cs: PDPageContentStream, e: StampEdit, dw: Float, dh: Float) {
         val bmp = BitmapFactory.decodeFile(e.path) ?: return
-        val img = LosslessFactory.createFromImage(doc, bmp)
-        val x = e.x * dw
-        val y = e.y * dh
-        val w = e.w * dw
-        val h = e.h * dh
-        cs.drawImage(img, Matrix(w, 0f, 0f, -h, x, y + h))
+        try {
+            val img = LosslessFactory.createFromImage(doc, bmp)
+            val x = e.x * dw
+            val y = e.y * dh
+            val w = e.w * dw
+            val h = e.h * dh
+            cs.drawImage(img, Matrix(w, 0f, 0f, -h, x, y + h))
+        } finally {
+            bmp.recycle()
+        }
     }
 
     // ---------------------------------------------------------------- forms

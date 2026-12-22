@@ -38,6 +38,7 @@ object Torch {
     private var manager: CameraManager? = null
     private var cameraId: String? = null
     private var sosJob: Job? = null
+    private val signalGen = java.util.concurrent.atomic.AtomicInteger(0)
     private val timing = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var appContext: Context? = null
 
@@ -108,32 +109,32 @@ object Torch {
      * Flashes a sequence of on/off steps. Timing runs off its own clock (not the screen), stays
      * exact over long repeats, and keeps going with the screen off thanks to [SignalService].
      */
+    @Synchronized
     fun play(name: String, steps: List<Step>, repeat: Boolean) {
         stopSignal()
         if (steps.isEmpty() || cameraId == null) return
+        val myGen = signalGen.incrementAndGet()
         signal.value = name
         position.value = -1
         sos.value = true
         appContext?.let { SignalService.start(it) }
         sosJob = timing.launch {
-            val me = coroutineContext[Job]
             var target = SystemClock.elapsedRealtime()
             try {
                 do {
                     for (st in steps) {
-                        if (!isActive) break
+                        if (!isActive || signalGen.get() != myGen) break
                         apply(st.on)
                         position.value = st.charIndex
                         target += st.ms
                         val wait = target - SystemClock.elapsedRealtime()
                         if (wait > 0) delay(wait)
                     }
-                } while (repeat && isActive)
+                } while (repeat && isActive && signalGen.get() == myGen)
             } finally {
-                // A newer signal may already own the light; only switch it off if it's still ours.
-                if (sosJob == null || sosJob === me) apply(false)
-                if (isActive) {
-                    // Finished on its own (a single Morse message): tidy up.
+                // Only touch the hardware or state if this coroutine is still the active generation.
+                if (signalGen.get() == myGen) {
+                    apply(false)
                     signal.value = null
                     position.value = -1
                     sos.value = false
@@ -142,15 +143,16 @@ object Torch {
         }
     }
 
+    @Synchronized
     fun stopSignal() {
+        signalGen.incrementAndGet()
         sosJob?.cancel()
         sosJob = null
-        if (sos.value) {
-            sos.value = false
-            signal.value = null
-            position.value = -1
-            apply(false)
-        }
+        val wasOn = sos.value
+        sos.value = false
+        signal.value = null
+        position.value = -1
+        if (wasOn) apply(false)
     }
 
     fun stopSos() = stopSignal()

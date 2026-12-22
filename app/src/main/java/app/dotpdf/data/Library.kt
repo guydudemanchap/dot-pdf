@@ -120,8 +120,10 @@ class Library(private val context: Context) {
             id = id, name = name, size = dest.length(), pages = pages.coerceAtLeast(0),
             addedAt = now, openedAt = now, locked = pages < 0, thumbVersion = now,
         )
-        _docs.value = listOf(entry) + _docs.value
-        save()
+        synchronized(this) {
+            _docs.value = listOf(entry) + _docs.value
+            save()
+        }
         return entry
     }
 
@@ -192,8 +194,10 @@ class Library(private val context: Context) {
             } catch (_: Exception) { }
         }
         file(id).delete(); originalFile(id).delete(); thumbFile(id).delete()
-        _docs.value = _docs.value.filterNot { it.id == id }
-        save()
+        synchronized(this) {
+            _docs.value = _docs.value.filterNot { it.id == id }
+            save()
+        }
     }
 
     @Synchronized

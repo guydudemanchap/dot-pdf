@@ -49,9 +49,23 @@ fun agoText(ts: Long): String {
 
 fun pad2(n: Int): String = n.toString().padStart(2, '0')
 
+fun safeShareName(name: String): String {
+    val clean = name
+        .replace('/', '-')
+        .replace('\\', '-')
+        .replace("..", "_")
+        .trim('.', ' ', '-')
+        .ifEmpty { "Document" }
+    return ensurePdf(clean.take(100))
+}
+
 fun shareFile(context: Context, file: File, name: String) {
     val shareDir = File(context.cacheDir, "share").apply { mkdirs() }
-    val named = File(shareDir, ensurePdf(name.replace('/', '-')))
+    val cutoff = System.currentTimeMillis() - 60 * 60 * 1000L
+    shareDir.listFiles()?.forEach { old ->
+        if (old.isFile && old.lastModified() < cutoff) old.delete()
+    }
+    val named = File(shareDir, safeShareName(name))
     file.copyTo(named, overwrite = true)
     val uri = FileProvider.getUriForFile(context, context.packageName + ".files", named)
     val send = Intent(Intent.ACTION_SEND).apply {

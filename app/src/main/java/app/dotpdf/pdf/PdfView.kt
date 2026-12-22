@@ -44,7 +44,9 @@ class PdfView private constructor(
             try {
                 renderer.openPage(index).use { page ->
                     val w = widthPx.coerceIn(16, 4096)
-                    val h = (w * page.height.toFloat() / page.width.toFloat()).roundToInt().coerceIn(16, 8192)
+                    val pw = page.width.coerceAtLeast(1).toFloat()
+                    val ph = page.height.coerceAtLeast(1).toFloat()
+                    val h = (w * ph / pw).roundToInt().coerceIn(16, 8192)
                     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                     bmp.eraseColor(Color.WHITE)
                     page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -99,7 +101,9 @@ class PdfView private constructor(
                     PdfRenderer(pfd).use { r ->
                         if (r.pageCount > 0) {
                             r.openPage(0).use { p ->
-                                val h = (widthPx * p.height.toFloat() / p.width.toFloat()).roundToInt().coerceIn(16, 1200)
+                                val pw = p.width.coerceAtLeast(1).toFloat()
+                                val ph = p.height.coerceAtLeast(1).toFloat()
+                                val h = (widthPx * ph / pw).roundToInt().coerceIn(16, 1200)
                                 val bmp = Bitmap.createBitmap(widthPx, h, Bitmap.Config.ARGB_8888)
                                 bmp.eraseColor(Color.WHITE)
                                 p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
