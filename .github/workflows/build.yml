@@ -43,11 +43,15 @@ jobs:
         run: |
           cp app/build/outputs/apk/release/app-release.apk "DotPDF-${{ github.run_number }}.apk"
           cp tools/build/outputs/apk/release/tools-release.apk "DotTools-${{ github.run_number }}.apk"
+          cp glyph4a/build/outputs/apk/release/glyph4a-release.apk "Glyph4a-${{ github.run_number }}.apk"
+          cp wall/build/outputs/apk/release/wall-release.apk "DotWall-${{ github.run_number }}.apk"
 
       - uses: actions/upload-artifact@v4
         with:
           name: Dot-apps-${{ github.run_number }}
-          path: Dot*-*.apk
+          path: |
+            Dot*-*.apk
+            Glyph4a-*.apk
 
       - name: Publish to Releases
         uses: softprops/action-gh-release@v2
@@ -55,13 +59,15 @@ jobs:
           tag_name: build-${{ github.run_number }}
           name: Dot apps build ${{ github.run_number }}
           body: |
-            Two apps: DotPDF (the PDF reader) and DotTools (instruments and the edge panel).
+            Four apps: DotPDF (the PDF reader), DotTools (instruments, chamber, and the edge panel with Stash & Portal), Glyph4a (Nothing Phone 4a 6-zone Glyph Bar studio), and DotWall (3D mechanical live wallpaper).
             Open this page on your phone, tap the APK you want, then tap Install.
             If Android asks, allow your browser to install unknown apps.
             Newer builds install over older ones and keep your files.
           files: |
             DotPDF-${{ github.run_number }}.apk
             DotTools-${{ github.run_number }}.apk
+            Glyph4a-${{ github.run_number }}.apk
+            DotWall-${{ github.run_number }}.apk
           make_latest: true
 
   # Dot Tools on a real Android emulator: unit tests, every screen, the edge panel,
@@ -95,7 +101,13 @@ jobs:
 
 
       - name: Unit tests and debug build
-        run: ./gradlew --no-daemon --stacktrace :tools:testDebugUnitTest :tools:assembleDebug
+        run: |
+          for attempt in 1 2; do
+            ./gradlew --no-daemon --stacktrace :tools:testDebugUnitTest :glyph4a:testDebugUnitTest :wall:testDebugUnitTest :tools:assembleDebug && break
+            if [ "$attempt" -eq 2 ]; then exit 1; fi
+            echo "::warning::Gradle attempt $attempt failed; retrying in 10s..."
+            sleep 10
+          done
 
       - name: Free disk space for the emulator
         run: |
@@ -120,7 +132,7 @@ jobs:
           ram-size: 4096M
           disk-size: 2048M
           disable-animations: false
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back emulated -no-snapshot
           script: bash ci/tools-qa.sh
 
       - name: Publish screenshots to the qa branch
