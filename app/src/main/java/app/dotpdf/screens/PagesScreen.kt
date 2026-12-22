@@ -152,8 +152,8 @@ fun PagesScreen(
         Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconTap(DotIcons.Back, "Back") { close() }
             Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
-                Text("Organize pages", style = DotType.title)
-                Label(if (selected.isEmpty()) "${specs.size} pages · hold to drag" else "${selected.size} selected")
+                Text("Pages", style = DotType.title)
+                Label(if (selected.isEmpty()) "${specs.size} PAGES" else "${selected.size} SELECTED")
             }
             val all = selected.size == specs.size && specs.isNotEmpty()
             DotButton(if (all) "None" else "All", onClick = {
@@ -238,7 +238,7 @@ fun PagesScreen(
                                     .background(Dot.Accent),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                androidx.compose.material3.Icon(DotIcons.Check, null, tint = Color.Black, modifier = Modifier.size(13.dp))
+                                androidx.compose.material3.Icon(DotIcons.Check, null, tint = Color.White, modifier = Modifier.size(13.dp))
                             }
                         }
                     }

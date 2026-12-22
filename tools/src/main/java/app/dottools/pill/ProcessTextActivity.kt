@@ -9,8 +9,9 @@ import app.dottools.data.Settings
 import app.dottools.panel.PanelService
 
 /**
- * Lightweight transparent Activity for Android's text selection menu ("→ Dot Pill").
- * Stashes selected text from any app (including apps without text drag support) and finishes immediately.
+ * Lightweight transparent Activity for Android's text selection menu ("→ Dot Stash").
+ * Stashes selected text from any app into PillStashRepository, pulses the Side Capsule handle,
+ * and finishes immediately.
  */
 class ProcessTextActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -23,10 +24,10 @@ class ProcessTextActivity : Activity() {
             if (stashed != null) {
                 Log.i(
                     PillStashRepository.TAG,
-                    "PROCESS_TEXT stashed kind=${stashed.kind} preview=\"${stashed.content.take(40)}\" count=${PillStashRepository.count}",
+                    "PROCESS_TEXT stashed kind=${stashed.kind} preview=\"${stashed.content.take(40).replace('\n', ' ')}\" count=${PillStashRepository.count}",
                 )
-                if (!PanelService.notifyPillStashed() && Settings.canDrawOverlays(this) && Settings.pill.value.enabled) {
-                    PanelService.start(this, fromApp = false, pulsePill = true)
+                if (!PanelService.notifyStashUpdated() && Settings.canDrawOverlays(this) && Settings.panel.value.enabled) {
+                    PanelService.start(this, fromApp = false, pulseStash = true)
                 }
             }
         } else {

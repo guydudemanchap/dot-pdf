@@ -88,9 +88,11 @@ fun TimerTool(env: ToolEnv) {
     var unit by rememberSaveable { mutableStateOf(DialUnit.MIN) }
     val notifOk = remember(PermissionTick.value) { CountdownTimer.notificationsAllowed(context) }
 
+    var zeroPulse by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     // If the screen sees the end before the alarm arrives, ring now. Ringing twice is harmless.
     LaunchedEffect(s.phase, left <= 0L) {
         if (s.phase == Phase.RUNNING && left <= 0L) {
+            zeroPulse++
             CountdownTimer.ring(context)
             Haptics.play(view, Touch.CONFIRM)
         }
@@ -144,6 +146,7 @@ fun TimerTool(env: ToolEnv) {
                 contentAlignment = Alignment.Center,
             ) {
                 TimerRing(s, left, unit, Modifier.fillMaxSize())
+                app.dottools.ui.DotLockShockwave(trigger = zeroPulse, modifier = Modifier.matchParentSize(), color = p.accent)
                 Centre(s, left, unit, short = !compact)
             }
 
@@ -226,7 +229,9 @@ private fun TimerRing(s: CountdownTimer.State, left: Long, unit: DialUnit, modif
         val headSecond: Float?
         when (s.phase) {
             Phase.IDLE -> {
-                lit = if (unit == DialUnit.MIN) ((s.duration / 60_000L) % 60).toInt() else ((s.duration / 1000L) % 60).toInt()
+                val units = if (unit == DialUnit.MIN) s.duration / 60_000L else s.duration / 1000L
+                val rem = (units % 60L).toInt()
+                lit = if (units > 0L && rem == 0) 60 else rem
                 headSecond = null
             }
             Phase.RINGING -> {

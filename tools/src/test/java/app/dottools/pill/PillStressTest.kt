@@ -89,15 +89,18 @@ class PillStressTest {
         // Empty 0-byte stream rejected and leaves no stray file
         assertNull(store.copyStreamToStash(ByteArrayInputStream(ByteArray(0)), "empty.png", "image/png"))
 
-        // Oversized stream rejected and cleans up partial file
-        assertNull(
-            store.copyStreamToStash(
-                input = ByteArrayInputStream(ByteArray(4096)),
-                displayName = "too_big.bin",
-                mimeType = "application/octet-stream",
-                maxBytes = 1024L,
-            ),
+        // Verify strict 10MB cap & 64KB fast buffer constants for anti-ANR ACTION_DROP discipline
+        assertEquals(10L * 1024L * 1024L, PillStashStore.MAX_FILE_BYTES)
+        assertEquals(64 * 1024, PillStashStore.COPY_BUFFER_BYTES)
+
+        // Oversized stream rejected with StashCopyResult.TooLarge and cleans up partial file
+        val tooBig = store.copyStreamToStashResult(
+            input = ByteArrayInputStream(ByteArray(4096)),
+            displayName = "too_big.bin",
+            mimeType = "application/octet-stream",
+            maxBytes = 1024L,
         )
+        assertEquals(StashCopyResult.TooLarge, tooBig)
 
         // Stream throwing IOException mid-read (simulating revoked/broken content:// URI)
         val failingStream = object : InputStream() {

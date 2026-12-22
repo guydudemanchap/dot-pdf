@@ -95,7 +95,7 @@ fun CompassTool(env: ToolEnv) {
         null
     }
 
-    var locked by remember { mutableStateOf<Float?>(null) }
+    val locked by Settings.compassLocked.collectAsState()
 
     // Feel the dial: a tick every 15°, a firmer detent at each cardinal point.
     val bucket = (shown / 15f).toInt()
@@ -107,6 +107,13 @@ fun CompassTool(env: ToolEnv) {
     LaunchedEffect(onLock) { if (onLock) Haptics.play(view, Touch.CONFIRM) }
     val onTarget = targetBearing?.let { abs(diff(shown, it)) < 3f } ?: false
     LaunchedEffect(onTarget) { if (onTarget) Haptics.play(view, Touch.CONFIRM) }
+    val onCardinal = heading != null && minOf(
+        abs(diff(shown, 0f)),
+        abs(diff(shown, 90f)),
+        abs(diff(shown, 180f)),
+        abs(diff(shown, 270f)),
+    ) < 1.0f
+    val cardinalPulse = app.dottools.ui.rememberDebouncedPulse(onCardinal, rearmMs = 350L)
 
     val accuracy = heading?.accuracy ?: SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM
     val accuracyText = when (accuracy) {
@@ -116,16 +123,33 @@ fun CompassTool(env: ToolEnv) {
     }
 
     if (env.compact) {
-        Column(Modifier.fillMaxSize().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            CompassDial(shown, targetBearing, Modifier.weight(1f).fillMaxWidth(), numbers = false, locked = locked)
+        Column(Modifier.fillMaxSize().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                CompassDial(shown, targetBearing, Modifier.fillMaxSize(), numbers = false, locked = locked)
+                app.dottools.ui.DotLockShockwave(trigger = cardinalPulse, modifier = Modifier.matchParentSize(), color = p.accent)
+            }
             Row(verticalAlignment = Alignment.Bottom) {
-                Num("${pad3(shown)}°", 44.sp)
+                Num("${pad3(shown)}°", 40.sp)
                 Spacer(Modifier.width(8.dp))
                 Label(cardinal(shown), Modifier.padding(bottom = 6.dp))
             }
-            if (target != null && targetBearing != null) {
+            val lk = locked
+            if (lk != null) {
+                val d = diff(shown, lk)
+                Label(
+                    if (abs(d) < 1.5f) "LOCKED ${pad3(lk)}° · ON COURSE" else "LOCKED ${pad3(lk)}° · ${abs(d).roundToInt()}° ${if (d > 0) "L" else "R"}",
+                    color = p.accent,
+                )
+            } else if (target != null && targetBearing != null) {
                 Label("${target.name} · ${distanceText(distance)}", color = if (onTarget) p.accent else p.muted)
             }
+            DotButton(
+                if (locked == null) "Lock" else "Unlock",
+                Modifier.fillMaxWidth(),
+                icon = if (locked == null) Icons.Lock else Icons.Unlock,
+                primary = locked != null,
+                touch = Touch.CONFIRM,
+            ) { Settings.setCompassLocked(if (locked == null) shown else null) }
         }
         return
     }
@@ -135,7 +159,10 @@ fun CompassTool(env: ToolEnv) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        CompassDial(shown, targetBearing, Modifier.fillMaxWidth().padding(horizontal = 8.dp), locked = locked)
+        Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+            CompassDial(shown, targetBearing, Modifier.fillMaxWidth(), locked = locked)
+            app.dottools.ui.DotLockShockwave(trigger = cardinalPulse, modifier = Modifier.matchParentSize(), color = p.accent)
+        }
         Row(verticalAlignment = Alignment.Bottom) {
             Num("${pad3(shown)}°", 80.sp)
             Spacer(Modifier.width(10.dp))
@@ -145,7 +172,7 @@ fun CompassTool(env: ToolEnv) {
 
         if (accuracy <= SensorManager.SENSOR_STATUS_ACCURACY_LOW) {
             Card {
-                Body("The compass is unsure. Move the phone in a slow figure 8 a few times, away from metal and magnets.", size = 14.sp)
+                Label("CALIBRATE · FIGURE 8", color = p.accent)
             }
         }
 
@@ -153,13 +180,12 @@ fun CompassTool(env: ToolEnv) {
         if (lk != null) {
             val d = diff(shown, lk)
             Card {
-                Label("LOCKED ON ${pad3(lk)}°", color = p.accent)
+                Label("LOCKED · ${pad3(lk)}°", color = p.accent)
                 Spacer(Modifier.height(6.dp))
-                Title(if (abs(d) < 1.5f) "On course" else "Turn ${abs(d).roundToInt()}° ${if (d > 0) "left" else "right"}")
+                Title(if (abs(d) < 1.5f) "0°" else "${abs(d).roundToInt()}° ${if (d > 0) "L" else "R"}")
             }
         }
 
-        // Point to a saved place. Tap to cycle through them; no picker dialog.
         Card(Modifier.clickable {
             if (places.isNotEmpty()) {
                 val next = if (targetIndex + 1 >= places.size) -1 else targetIndex + 1
@@ -177,15 +203,18 @@ fun CompassTool(env: ToolEnv) {
                 }
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Label(if (target != null) "POINTING TO" else "POINT TO A PLACE")
+                    Label(if (target != null) "TARGET" else "WAYPOINT")
                     when {
-                        places.isEmpty() -> Body("Save spots in GPS, then tap here to point at them.", color = p.muted, size = 14.sp)
-                        target == null -> Body("Tap to point at ${places.first().name}.", size = 14.sp)
-                        !haveLocation -> Body("${target.name} · needs location", size = 14.sp)
-                        targetBearing == null -> Body("${target.name} · finding you…", size = 14.sp)
+                        places.isEmpty() -> Label("NO SPOTS")
+                        target == null -> Label(places.first().name.uppercase(), color = p.fg)
+                        !haveLocation -> Label("${target.name.uppercase()} · GPS")
+                        targetBearing == null -> Label("${target.name.uppercase()} · …")
                         else -> {
                             val rel = diff(targetBearing, shown)
-                            Body("${target.name} · ${if (abs(rel) < 3f) "straight ahead" else "${abs(rel).roundToInt()}° to your ${if (rel > 0) "right" else "left"}"}", size = 14.sp)
+                            Label(
+                                "${target.name.uppercase()} · ${if (abs(rel) < 3f) "0°" else "${abs(rel).roundToInt()}° ${if (rel > 0) "R" else "L"}"}",
+                                color = p.fg,
+                            )
                         }
                     }
                 }
@@ -196,7 +225,7 @@ fun CompassTool(env: ToolEnv) {
         if ((trueNorth || target != null) && !haveLocation) {
             val ask = env.requestPermissions
             if (ask != null) {
-                DotButton("Allow location for true north and places", modifier = Modifier.fillMaxWidth()) {
+                DotButton("LOCATION", modifier = Modifier.fillMaxWidth()) {
                     ask(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
                 }
             }
@@ -213,7 +242,7 @@ fun CompassTool(env: ToolEnv) {
                 icon = if (locked == null) Icons.Lock else Icons.Unlock,
                 primary = locked != null,
                 touch = Touch.CONFIRM,
-            ) { locked = if (locked == null) shown else null }
+            ) { Settings.setCompassLocked(if (locked == null) shown else null) }
         }
     }
 }

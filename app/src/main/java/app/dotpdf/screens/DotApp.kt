@@ -30,11 +30,17 @@ sealed interface Route {
 }
 
 @Composable
-fun DotApp(incoming: StateFlow<Uri?>, onIncomingHandled: () -> Unit) {
+fun DotApp(
+    incoming: StateFlow<Uri?>,
+    onIncomingHandled: () -> Unit,
+    scanRequested: StateFlow<Boolean>,
+    onScanHandled: () -> Unit,
+) {
     val lib = DotApplication.library
     var route by remember { mutableStateOf<Route>(Route.Home) }
     var busy by remember { mutableStateOf<String?>(null) }
     val pending by incoming.collectAsState()
+    val pendingScan by scanRequested.collectAsState()
 
     // A PDF opened from another app: copy it in and show it.
     LaunchedEffect(pending) {
@@ -50,12 +56,20 @@ fun DotApp(incoming: StateFlow<Uri?>, onIncomingHandled: () -> Unit) {
         busy = null
     }
 
+    LaunchedEffect(pendingScan) {
+        if (pendingScan && route != Route.Home) {
+            route = Route.Home
+        }
+    }
+
     Box(Modifier.fillMaxSize().background(Dot.Bg)) {
         when (val r = route) {
             Route.Home -> HomeScreen(
                 onOpen = { route = Route.Reader(it) },
                 onMerge = { route = Route.Merge(it) },
                 setBusy = { busy = it },
+                autoScan = pendingScan,
+                onAutoScanConsumed = onScanHandled,
             )
             is Route.Reader -> key(r.id) {
                 ReaderScreen(

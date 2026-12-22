@@ -1533,16 +1533,15 @@ fun ReaderScreen(id: String, onBack: () -> Unit, onOpenDoc: (String) -> Unit, se
                 }
             }
             DotDialog(
-                title = if (lockMode) "Lock with password" else "Password",
+                title = if (lockMode) "Lock" else "Password",
                 onDismiss = { passwordFor = null },
                 content = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        if (lockMode) Text("Anyone opening the copy will need this password. Your copy here stays unlocked.", style = DotType.small)
                         DotField(pw, { pw = it }, Modifier.fillMaxWidth(), placeholder = "Password", password = true, onDone = { if (!lockMode) submit() })
                         if (lockMode) {
-                            DotField(pw2, { pw2 = it }, Modifier.fillMaxWidth(), placeholder = "Type it again", password = true, onDone = { submit() })
-                            if (pw.isNotEmpty() && pw.length < 4) Label("Use at least 4 characters", color = Dot.Accent)
-                            else if (pw2.isNotEmpty() && pw != pw2) Label("The two passwords don’t match", color = Dot.Accent)
+                            DotField(pw2, { pw2 = it }, Modifier.fillMaxWidth(), placeholder = "Confirm", password = true, onDone = { submit() })
+                            if (pw.isNotEmpty() && pw.length < 4) Label("MIN 4 CHARS", color = Dot.Accent)
+                            else if (pw2.isNotEmpty() && pw != pw2) Label("MISMATCH", color = Dot.Accent)
                         }
                     }
                 },
@@ -1555,15 +1554,15 @@ fun ReaderScreen(id: String, onBack: () -> Unit, onOpenDoc: (String) -> Unit, se
 
         lockedCopy?.let { copy ->
             DotDialog(
-                title = "Locked copy ready",
+                title = "Locked copy",
                 onDismiss = { lockedCopy = null },
-                content = { Text("Send it, or save it somewhere on your phone. It opens only with the password.", style = DotType.body) },
+                content = { Label(copy.name) },
                 actions = {
                     DotButton("Share", onClick = {
                         lockedCopy = null
                         shareFile(context, copy, copy.name)
                     })
-                    DotButton("Save to Files", primary = true, onClick = {
+                    DotButton("Save", primary = true, onClick = {
                         lockedCopy = null
                         pendingExport = copy
                         exportLauncher.launch(copy.name)
@@ -1626,12 +1625,12 @@ private fun MarkupOptions(
                         }
                     }
                 } else {
-                    Label("Tap the page to add text")
+                    Label("TAP PAGE")
                 }
             }
-            Tool.ERASER -> Text("Swipe over pen or marker ink to erase it.", style = DotType.small)
+            Tool.ERASER -> Label("ERASER")
             Tool.SIGN -> {
-                Text("Drag to move. Orange corner resizes.", style = DotType.small, modifier = Modifier.weight(1f))
+                Label("SIGN · DRAG", modifier = Modifier.weight(1f))
                 DotButton("Add", icon = DotIcons.Plus, onClick = onSignatures)
             }
             Tool.NONE -> Unit

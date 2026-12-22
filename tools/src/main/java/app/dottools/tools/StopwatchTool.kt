@@ -203,14 +203,16 @@ fun HoldToReset(modifier: Modifier = Modifier, label: String = "HOLD TO RESET", 
     val p = LocalPalette.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
+    val latestReset by androidx.compose.runtime.rememberUpdatedState(onReset)
     val progress = remember { Animatable(0f) }
-    val shape = RoundedCornerShape(12.dp)
+    val tonal = app.dottools.ui.isTonal()
+    val shape = if (tonal) androidx.compose.foundation.shape.CircleShape else RoundedCornerShape(12.dp)
     Box(
         modifier
             .height(52.dp)
             .clip(shape)
-            .background(p.surface)
-            .border(1.dp, p.line, shape)
+            .background(if (tonal) p.raise else p.surface)
+            .then(if (tonal) Modifier else Modifier.border(1.dp, p.line, shape))
             .semantics { contentDescription = "Hold to reset" }
             .pointerInput(Unit) {
                 awaitEachGesture {
@@ -219,7 +221,7 @@ fun HoldToReset(modifier: Modifier = Modifier, label: String = "HOLD TO RESET", 
                     val job = scope.launch {
                         progress.snapTo(0f)
                         progress.animateTo(1f, tween(650))
-                        onReset()
+                        latestReset()
                         Haptics.play(view, Touch.PRESS)
                     }
                     waitForUpOrCancellation()

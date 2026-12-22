@@ -94,7 +94,13 @@ private fun stampName(prefix: String): String =
     "$prefix " + SimpleDateFormat("d MMM HH.mm", Locale.getDefault()).format(Date())
 
 @Composable
-fun HomeScreen(onOpen: (String) -> Unit, onMerge: (List<Uri>) -> Unit, setBusy: (String?) -> Unit) {
+fun HomeScreen(
+    onOpen: (String) -> Unit,
+    onMerge: (List<Uri>) -> Unit,
+    setBusy: (String?) -> Unit,
+    autoScan: Boolean = false,
+    onAutoScanConsumed: () -> Unit = {},
+) {
     val context = LocalContext.current
     val lib = DotApplication.library
     val docs by lib.docs.collectAsState()
@@ -175,6 +181,13 @@ fun HomeScreen(onOpen: (String) -> Unit, onMerge: (List<Uri>) -> Unit, setBusy: 
             .addOnFailureListener { Toaster.show("The scanner isn’t available. Update Google Play services and try again.") }
     }
 
+    androidx.compose.runtime.LaunchedEffect(autoScan) {
+        if (autoScan) {
+            onAutoScanConsumed()
+            startScan()
+        }
+    }
+
     Box(Modifier.fillMaxSize().background(Dot.Bg)) {
         LazyColumn(
             Modifier.fillMaxSize(),
@@ -192,9 +205,7 @@ fun HomeScreen(onOpen: (String) -> Unit, onMerge: (List<Uri>) -> Unit, setBusy: 
                         Spacer(Modifier.weight(1f))
                         IconTap(DotIcons.Sliders, "Settings") { settingsOpen = true }
                     }
-                    Spacer(Modifier.height(6.dp))
-                    Text("Read, mark up, sign and fix PDFs. Everything stays on this phone.", style = DotType.small)
-                    Spacer(Modifier.height(22.dp))
+                    Spacer(Modifier.height(18.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         ToolTile(DotIcons.Folder, "Open", Modifier.weight(1f), primary = true) { openLauncher.launch(arrayOf("application/pdf")) }
                         ToolTile(DotIcons.Scan, "Scan", Modifier.weight(1f)) { startScan() }
@@ -203,10 +214,10 @@ fun HomeScreen(onOpen: (String) -> Unit, onMerge: (List<Uri>) -> Unit, setBusy: 
                         }
                         ToolTile(DotIcons.Merge, "Merge", Modifier.weight(1f)) { mergeLauncher.launch(arrayOf("application/pdf")) }
                     }
-                    Spacer(Modifier.height(28.dp))
+                    Spacer(Modifier.height(24.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Label("Library", Modifier.weight(1f))
-                        Label(if (docs.size == 1) "1 file" else "${docs.size} files")
+                        Label("${docs.size}")
                     }
                     Spacer(Modifier.height(8.dp))
                     Hairline()
@@ -214,12 +225,9 @@ fun HomeScreen(onOpen: (String) -> Unit, onMerge: (List<Uri>) -> Unit, setBusy: 
             }
             if (docs.isEmpty()) {
                 item {
-                    Text(
-                        "Nothing here yet. Open a PDF from your phone, scan a page with the camera, or turn photos into a PDF. " +
-                            "You can also open PDFs from WhatsApp, Gmail or Files with Dot PDF.",
-                        style = DotType.small,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 18.dp),
-                    )
+                    Box(Modifier.fillMaxWidth().padding(vertical = 42.dp), contentAlignment = Alignment.Center) {
+                        Label("NO FILES")
+                    }
                 }
             }
             items(docs, key = { it.id }) { doc ->
@@ -236,15 +244,15 @@ fun HomeScreen(onOpen: (String) -> Unit, onMerge: (List<Uri>) -> Unit, setBusy: 
                         SheetRow(DotIcons.Rename, "Rename") { renameFor = doc; menuFor = null }
                         SheetRow(DotIcons.Share, "Share") { menuFor = null; shareFile(context, lib.file(doc.id), doc.name) }
                         if (doc.sourceUri != null) {
-                            SheetRow(DotIcons.Close, "Stop updating the original", hint = "Saves stay in Dot PDF until you use Save to Files") {
+                            SheetRow(DotIcons.Close, "Unlink original") {
                                 lib.unlink(doc.id); menuFor = null
-                                Toaster.show("Edits now stay in Dot PDF.")
+                                Toaster.show("Unlinked")
                             }
                         }
-                        SheetRow(DotIcons.Export, "Save to Files", hint = "Put a copy anywhere on your phone") {
+                        SheetRow(DotIcons.Export, "Save to Files") {
                             menuFor = null; exportFor = doc; exportLauncher.launch(doc.name)
                         }
-                        SheetRow(DotIcons.Trash, "Remove from library", hint = "Deletes Dot PDF’s copy, not the file you opened") {
+                        SheetRow(DotIcons.Trash, "Remove") {
                             deleteFor = doc; menuFor = null
                         }
                     }
@@ -257,7 +265,7 @@ fun HomeScreen(onOpen: (String) -> Unit, onMerge: (List<Uri>) -> Unit, setBusy: 
                 Column(Modifier.padding(horizontal = 18.dp).padding(top = 4.dp, bottom = 18.dp)) {
                     var haptics by remember { mutableStateOf(DotApplication.prefs.getBoolean("haptics", true)) }
                     val hostView = androidx.compose.ui.platform.LocalView.current
-                    SheetRow(DotIcons.Screen, "Vibration feedback", hint = "Ticks as pages pass, on handles, drags and Save", trailing = {
+                    SheetRow(DotIcons.Screen, "Haptics", trailing = {
                         DotSwitch(haptics) {
                             haptics = it
                             DotApplication.prefs.edit().putBoolean("haptics", it).apply()
@@ -267,30 +275,52 @@ fun HomeScreen(onOpen: (String) -> Unit, onMerge: (List<Uri>) -> Unit, setBusy: 
                         DotApplication.prefs.edit().putBoolean("haptics", haptics).apply()
                         Haptics.toggle(hostView, haptics)
                     }
-                    Hairline(Modifier.padding(vertical = 6.dp))
-                    Label("App icon")
+                    Hairline(Modifier.padding(vertical = 8.dp))
+                    // 4-dot matching launcher icon color picker (Nothing Red, Pure White, Signal Amber, OLED Minimal)
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Label("Icon color", Modifier.weight(1f))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            AppIcons.colorVariants.forEach { variant ->
+                                val on = variant == currentIcon
+                                Box(
+                                    Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .border(2.dp, if (on) Dot.Fg else Color.Transparent, CircleShape)
+                                        .padding(4.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(variant.dotArgb))
+                                        .clickable {
+                                            if (!on) pendingIcon = variant
+                                        },
+                                )
+                            }
+                        }
+                    }
+                    Hairline(Modifier.padding(vertical = 8.dp))
+                    Label("Glyph shapes")
                     Spacer(Modifier.height(10.dp))
-                    AppIcons.all.chunked(3).forEach { row ->
+                    AppIcons.shapes.chunked(3).forEach { row ->
                         Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             row.forEach { icon ->
                                 IconChoice(icon, selected = icon == currentIcon, modifier = Modifier.weight(1f)) {
                                     if (icon != currentIcon) pendingIcon = icon
                                 }
                             }
+                            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
-                    Text(
-                        "Switch any time, no update needed. Your home screen drops the old icon when you switch, so add the new one from the app drawer.",
-                        style = DotType.small,
-                    )
                 }
             }
         }
 
         pendingIcon?.let { icon ->
             ConfirmDialog(
-                title = "Use ${icon.name}?",
-                message = "Your home screen will lose the current Dot PDF icon. Add the new one from the app drawer. Dot PDF may close for a second while Android swaps it.",
+                title = icon.name.uppercase(),
+                message = "Switch launcher icon?",
                 confirm = "Switch",
                 onDismiss = { pendingIcon = null },
                 onConfirm = {
@@ -298,9 +328,9 @@ fun HomeScreen(onOpen: (String) -> Unit, onMerge: (List<Uri>) -> Unit, setBusy: 
                     try {
                         AppIcons.select(context, icon)
                         currentIcon = icon
-                        Toaster.show("Icon changed. Find it in your app drawer.")
+                        Toaster.show("Icon updated")
                     } catch (_: Exception) {
-                        Toaster.show("Android didn’t allow the icon change.")
+                        Toaster.show("Icon change blocked")
                     }
                 },
             )
@@ -321,7 +351,7 @@ fun HomeScreen(onOpen: (String) -> Unit, onMerge: (List<Uri>) -> Unit, setBusy: 
         deleteFor?.let { doc ->
             ConfirmDialog(
                 title = "Remove",
-                message = "Remove “${stripPdf(doc.name)}” and its edits from Dot PDF? The original file elsewhere on your phone isn’t touched.",
+                message = stripPdf(doc.name),
                 confirm = "Remove",
                 danger = true,
                 onDismiss = { deleteFor = null },
@@ -335,16 +365,15 @@ fun HomeScreen(onOpen: (String) -> Unit, onMerge: (List<Uri>) -> Unit, setBusy: 
 private fun ToolTile(icon: ImageVector, label: String, modifier: Modifier = Modifier, primary: Boolean = false, onClick: () -> Unit) {
     Column(
         modifier
-            .height(84.dp)
+            .height(82.dp)
             .clip(BoxShape)
-            .background(if (primary) Dot.Accent else Dot.Raise)
-            .border(1.dp, if (primary) Dot.Accent else Dot.Line, BoxShape)
+            .background(if (primary) Dot.Accent else Dot.Surface)
             .clickable(onClick = onClick)
-            .padding(10.dp),
+            .padding(12.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Icon(icon, label, tint = if (primary) androidx.compose.ui.graphics.Color.Black else Dot.Fg, modifier = Modifier.size(24.dp))
-        Label(label, color = if (primary) androidx.compose.ui.graphics.Color.Black else Dot.Fg)
+        Icon(icon, label, tint = if (primary) Color.White else Dot.Fg, modifier = Modifier.size(22.dp))
+        Label(label, color = if (primary) Color.White else Dot.Fg)
     }
 }
 

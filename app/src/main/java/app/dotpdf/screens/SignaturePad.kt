@@ -66,8 +66,7 @@ fun SignaturePad(dir: File, onCancel: () -> Unit, onSaved: (String) -> Unit) {
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Label("New signature")
-        Text("Sign inside the box with your finger.", style = DotType.small)
+        Label("SIGNATURE")
         Box(
             Modifier
                 .fillMaxWidth()

@@ -15,10 +15,17 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 
+sealed class StashCopyResult {
+    data class Success(val item: StashItem) : StashCopyResult()
+    data object TooLarge : StashCopyResult()
+    data object Empty : StashCopyResult()
+    data class Failed(val reason: String) : StashCopyResult()
+}
+
 /**
- * Pure JVM-testable backing store for the Dot Pill stash.
+ * Pure JVM-testable backing store for the Side Capsule Stash & Portal.
  * Enforces max 8 items (newest first, FIFO eviction), deduplication, bounded text size,
- * single-pass SHA-256 hashing while streaming, and cache file cleanup.
+ * 10MB synchronous copy cap with 64KB buffer, single-pass SHA-256 hashing, and cache cleanup.
  */
 class PillStashStore(
     private val stashDir: File? = null,
@@ -81,18 +88,17 @@ class PillStashStore(
     }
 
     /**
-     * Copies [input] into [stashDir] synchronously (safe to invoke inside Android ACTION_DROP
-     * before temporary URI permissions are revoked), computes SHA-256 in a single streaming pass,
-     * and stashes the resulting cached file.
+     * Copies [input] into [stashDir] synchronously during Android `ACTION_DROP` before temporary
+     * drag URI permissions expire, using a fast 64KB buffer and a strict 10MB cap to prevent UI ANRs.
      */
-    fun copyStreamToStash(
+    fun copyStreamToStashResult(
         input: InputStream,
         displayName: String,
         mimeType: String?,
         maxBytes: Long = MAX_FILE_BYTES,
-    ): StashItem? {
-        val dir = stashDir ?: return null
-        if (!dir.exists() && !dir.mkdirs()) return null
+    ): StashCopyResult {
+        val dir = stashDir ?: return StashCopyResult.Failed("Cache directory unavailable")
+        if (!dir.exists() && !dir.mkdirs()) return StashCopyResult.Failed("Unable to create stash directory")
         val safeName = sanitizeFileName(displayName.ifBlank { defaultFileName(mimeType) })
         val outFile = File(dir, "${UUID.randomUUID()}_$safeName")
         var total = 0L
@@ -103,14 +109,14 @@ class PillStashStore(
         }
         try {
             FileOutputStream(outFile).use { out ->
-                val buf = ByteArray(8192)
+                val buf = ByteArray(COPY_BUFFER_BYTES)
                 while (true) {
                     val read = input.read(buf)
                     if (read <= 0) break
                     total += read
                     if (total > maxBytes) {
                         outFile.delete()
-                        return null
+                        return StashCopyResult.TooLarge
                     }
                     digest?.update(buf, 0, read)
                     out.write(buf, 0, read)
@@ -119,15 +125,24 @@ class PillStashStore(
             }
             if (total == 0L) {
                 outFile.delete()
-                return null
+                return StashCopyResult.Empty
             }
             val hash = digest?.digest()?.joinToString("") { "%02x".format(it) }
-            return addCachedFile(outFile, safeName, mimeType, precomputedHash = hash)
-        } catch (_: Exception) {
+            val stashed = addCachedFile(outFile, safeName, mimeType, precomputedHash = hash)
+                ?: return StashCopyResult.Failed("Unable to index cached file")
+            return StashCopyResult.Success(stashed)
+        } catch (e: Exception) {
             outFile.delete()
-            return null
+            return StashCopyResult.Failed(e.message ?: "Stream copy failed")
         }
     }
+
+    fun copyStreamToStash(
+        input: InputStream,
+        displayName: String,
+        mimeType: String?,
+        maxBytes: Long = MAX_FILE_BYTES,
+    ): StashItem? = (copyStreamToStashResult(input, displayName, mimeType, maxBytes) as? StashCopyResult.Success)?.item
 
     fun remove(id: String): Boolean {
         val removed: StashItem?
@@ -230,7 +245,7 @@ class PillStashStore(
         return try {
             val md = MessageDigest.getInstance("SHA-256")
             file.inputStream().use { input ->
-                val buf = ByteArray(8192)
+                val buf = ByteArray(COPY_BUFFER_BYTES)
                 while (true) {
                     val r = input.read(buf)
                     if (r <= 0) break
@@ -245,8 +260,10 @@ class PillStashStore(
 
     companion object {
         const val MAX_ITEMS = 8
-        const val MAX_FILE_BYTES = 25L * 1024L * 1024L
-        /** Safely holds 50KB+ blocks while protecting Binder IPC / TransactionTooLargeException limits. */
+        /** Strict 10MB cap so synchronous ACTION_DROP copying never hitches UI thread or triggers ANR. */
+        const val MAX_FILE_BYTES = 10L * 1024L * 1024L
+        const val COPY_BUFFER_BYTES = 64 * 1024
+        /** Safely holds 50KB–64KB text blocks while protecting Binder IPC / TransactionTooLargeException limits. */
         const val MAX_TEXT_CHARS = 64_000
 
         fun sanitizeFileName(raw: String): String {
@@ -270,7 +287,7 @@ class PillStashStore(
 }
 
 /**
- * Process-wide singleton repository for the Dot Pill Stash & Portal.
+ * Process-wide singleton repository for the Side Capsule Stash & Portal.
  * Coordinates cached files under `context.cacheDir/pill_stash/` and structured `DotPillStash` logs.
  */
 object PillStashRepository {
@@ -320,11 +337,11 @@ object PillStashRepository {
     }
 
     /**
-     * Immediately copies a `content://` or `file://` URI stream into `cacheDir/pill_stash/`.
-     * Must be called synchronously during `ACTION_DROP` so the file survives after temporary
-     * drag URI permissions expire.
+     * Immediately copies a `content://` or `file://` URI stream into `cacheDir/pill_stash/`
+     * with a 10MB cap and 64KB buffer. Returns [StashCopyResult] so callers can surface
+     * graceful rejection messages (e.g., >10MB) without freezing the UI thread.
      */
-    fun stashUri(context: Context, uri: Uri, mimeTypeHint: String? = null, source: String = "drag"): StashItem? {
+    fun stashUriResult(context: Context, uri: Uri, mimeTypeHint: String? = null, source: String = "drag"): StashCopyResult {
         init(context)
         val resolver = context.contentResolver
         val resolvedMime = try {
@@ -338,31 +355,44 @@ object PillStashRepository {
             ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
             ?: PillStashStore.defaultFileName(resolvedMime)
 
+        // Fast pre-flight size check via OpenableColumns.SIZE to reject >10MB files instantly before streaming.
+        val declaredSize = queryDeclaredSize(context, uri)
+        if (declaredSize != null && declaredSize > PillStashStore.MAX_FILE_BYTES) {
+            Log.w(TAG, "Rejected oversized URI source=$source name=\"$displayName\" size=$declaredSize > ${PillStashStore.MAX_FILE_BYTES}")
+            return StashCopyResult.TooLarge
+        }
+
         return try {
             val stream = resolver.openInputStream(uri)
             if (stream == null) {
                 Log.w(TAG, "Unable to open InputStream for uri=$uri source=$source")
-                return null
+                return StashCopyResult.Failed("Unreadable URI")
             }
-            val added = stream.use { input ->
-                store.copyStreamToStash(input, displayName, resolvedMime)
+            val result = stream.use { input ->
+                store.copyStreamToStashResult(input, displayName, resolvedMime)
             }
             _items.value = store.items.value
-            if (added != null) {
-                Log.i(
+            when (result) {
+                is StashCopyResult.Success -> Log.i(
                     TAG,
-                    "Stashed URI kind=${added.kind} source=$source name=\"${added.displayName}\" mime=${added.mimeType} bytes=${added.sizeBytes} count=${store.count}",
+                    "Stashed URI kind=${result.item.kind} source=$source name=\"${result.item.displayName}\" mime=${result.item.mimeType} bytes=${result.item.sizeBytes} count=${store.count}",
                 )
+                StashCopyResult.TooLarge -> Log.w(TAG, "Rejected oversized stream (>10MB) source=$source name=\"$displayName\"")
+                StashCopyResult.Empty -> Log.w(TAG, "Ignored empty stream source=$source name=\"$displayName\"")
+                is StashCopyResult.Failed -> Log.w(TAG, "Failed URI copy source=$source reason=${result.reason}")
             }
-            added
+            result
         } catch (e: SecurityException) {
             Log.w(TAG, "Permission revoked/denied reading URI source=$source uri=$uri: ${e.message}")
-            null
+            StashCopyResult.Failed("Permission denied")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to copy URI stream source=$source uri=$uri: ${e.message}", e)
-            null
+            StashCopyResult.Failed(e.message ?: "Copy error")
         }
     }
+
+    fun stashUri(context: Context, uri: Uri, mimeTypeHint: String? = null, source: String = "drag"): StashItem? =
+        (stashUriResult(context, uri, mimeTypeHint, source) as? StashCopyResult.Success)?.item
 
     fun remove(id: String): Boolean {
         val ok = store.remove(id)
@@ -390,6 +420,16 @@ object PillStashRepository {
         return try {
             context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
                 if (c.moveToFirst()) c.getString(0) else null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun queryDeclaredSize(context: Context, uri: Uri): Long? {
+        return try {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null
             }
         } catch (_: Exception) {
             null

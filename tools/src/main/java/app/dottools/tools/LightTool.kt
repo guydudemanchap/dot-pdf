@@ -64,9 +64,7 @@ fun LightTool(env: ToolEnv) {
 
     if (live == null && held == null) {
         Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            Label("WAITING FOR THE LIGHT SENSOR")
-            Spacer(Modifier.padding(top = 8.dp))
-            Body("It sits near the top of the screen. Keep it uncovered.", color = p.muted, size = 14.sp)
+            Label("LUX · STANDBY")
         }
         return
     }
@@ -104,10 +102,6 @@ fun LightTool(env: ToolEnv) {
             Label("100", Modifier.weight(1f))
             Label("10K", Modifier.weight(1f))
             Label("100K")
-        }
-        Card { Body(b.advice, size = 14.sp) }
-        Card {
-            Body("Point the top of the screen at the light you want to measure. The reading changes in steps; you'll feel each one.", color = p.muted, size = 14.sp)
         }
         DotButton(
             if (held == null) "Hold reading" else "Release",

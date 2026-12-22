@@ -20,28 +20,95 @@ enum class ToolId(val title: String) {
     TUNER("Tuner"),
     CONVERTER("Converter"),
     GPS("GPS"),
+    TRAIL("Trail"),
+    SUN("Sun"),
     SOUND("Sound"),
     LIGHT("Light"),
     COUNTER("Counter"),
+    WHISTLE("Whistle"),
+    FIELD("Field"),
+    SEISMO("Seismo"),
+    RPM("RPM"),
+    POWER("Power"),
+    LOUPE("Loupe"),
+    SPECTRUM("Spectrum"),
+    WEATHER("Weather"),
+    CHROMA("Chroma"),
+    TONE("Tone"),
+    PROTRACTOR("Angle"),
+    PING("Ping"),
+    FLUXMAP("Flux Map"),
+    SPEED("Speed"),
     ;
 
     companion object {
-        val defaultPanel = listOf(COMPASS, LEVEL, RULER, TORCH, TIMER, STOPWATCH, METRONOME, TUNER, CONVERTER, GPS, LIGHT, COUNTER)
+        val defaultPanel = listOf(
+            COMPASS, LEVEL, RULER, TORCH, TIMER, STOPWATCH, METRONOME, TUNER, CONVERTER,
+            GPS, LIGHT, COUNTER, RPM, POWER, LOUPE, SPECTRUM, WEATHER, CHROMA, FLUXMAP, SPEED, TONE, PROTRACTOR, PING,
+        )
 
         /** Added in the second round; existing panels get them appended once. */
         val roundTwo = listOf(TIMER, STOPWATCH, METRONOME, TUNER, CONVERTER)
     }
 }
 
+enum class ShelfOpenMode(val label: String) {
+    COMPACT("Pill"),
+    EXPANDED("Drawer"),
+    SMART_PULL("Smart"),
+}
+
+enum class QuickAction(val title: String) {
+    SCAN("Scan"),
+    BUZZER("Buzzer"),
+    GLYPH("Glyph"),
+}
+
+sealed interface QuickSlot {
+    data class Tool(val id: ToolId) : QuickSlot
+    data class Action(val action: QuickAction) : QuickSlot
+
+    fun encode(): String = when (this) {
+        is Tool -> "T:${id.name}"
+        is Action -> "A:${action.name}"
+    }
+
+    val title: String
+        get() = when (this) {
+            is Tool -> id.title
+            is Action -> action.title
+        }
+
+    companion object {
+        val defaults: List<QuickSlot> = listOf(
+            Tool(ToolId.TORCH),
+            Tool(ToolId.WHISTLE),
+            Tool(ToolId.RPM),
+            Action(QuickAction.SCAN),
+        )
+
+        fun decode(raw: String): QuickSlot? = when {
+            raw.startsWith("T:") -> ToolId.entries.firstOrNull { it.name == raw.removePrefix("T:") }?.let { Tool(it) }
+            raw.startsWith("A:") -> QuickAction.entries.firstOrNull { it.name == raw.removePrefix("A:") }?.let { Action(it) }
+            else -> null
+        }
+
+        val allChoices: List<QuickSlot>
+            get() = QuickAction.entries.map { Action(it) } + ToolId.entries.map { Tool(it) }
+    }
+}
+
 enum class Accent(val argb: Long, val label: String) {
+    RED(0xFFD71921, "Red"),
     ORANGE(0xFFD9652B, "Orange"),
-    RED(0xFFE5484D, "Red"),
     MINT(0xFF4FD1A1, "Mint"),
     ICE(0xFF7CC4FF, "Ice"),
     LEMON(0xFFE8D84A, "Lemon"),
     WHITE(0xFFECE8E3, "White"),
 }
 
+enum class ThemeMode { NIGHT, DAY }
+enum class SurfaceStyle { TONAL, FRAMED }
 enum class Numerals { DOTS, PLAIN }
 enum class Rings { DOTS, LINES }
 enum class Ground { BLACK, CHARCOAL }
@@ -49,11 +116,14 @@ enum class Feel { OFF, SOFT, FULL }
 
 /** How every tool looks and feels. One place, applied everywhere, including the edge panel. */
 data class ToolStyle(
-    val accent: Accent = Accent.ORANGE,
+    val accent: Accent = Accent.RED,
+    val mode: ThemeMode = ThemeMode.NIGHT,
+    val surface: SurfaceStyle = SurfaceStyle.TONAL,
     val numerals: Numerals = Numerals.DOTS,
     val rings: Rings = Rings.DOTS,
     val ground: Ground = Ground.BLACK,
     val fullLabels: Boolean = true,
+    val fullScreenTools: Boolean = false,
     val feel: Feel = Feel.FULL,
 )
 
@@ -79,14 +149,92 @@ data class PanelConfig(
     val holdForTorch: Boolean = true,
     /** Tools that use the full height of the screen in the panel instead of the panel size. */
     val tall: Set<ToolId> = setOf(ToolId.RULER, ToolId.CONVERTER),
+    /** Default open behavior: Compact Pill, Expanded Drawer, or Smart Pull past haptic detent. */
+    val openMode: ShelfOpenMode = ShelfOpenMode.SMART_PULL,
+    /** Configurable 2..5 slots shown on the compact edge pill. */
+    val quickSlots: List<QuickSlot> = QuickSlot.defaults,
+    /** Modular visibility toggles for the expanded shelf drawer. */
+    val showTelemetry: Boolean = true,
+    val showGlyphStrip: Boolean = true,
+    val showActionRow: Boolean = true,
+    /** When true, Settings -> Shelf layout prevents accidental layout edits. */
+    val layoutLocked: Boolean = false,
 )
 
-data class PillConfig(
-    val enabled: Boolean = true,
-    val hideInLandscape: Boolean = true,
-    /** Fine vertical offset in dp relative to the display cutout center. */
-    val yOffsetDp: Int = 0,
-)
+internal fun migratePanelConfig(
+    version: Int,
+    enabled: Boolean = PanelConfig().enabled,
+    sideRaw: String? = null,
+    handleY: Float = PanelConfig().handleY,
+    handleLength: Int = PanelConfig().handleLength,
+    thicknessRaw: String? = null,
+    idleAlpha: Float = PanelConfig().idleAlpha,
+    width: Int = PanelConfig().width,
+    height: Int = PanelConfig().height,
+    toolsRaw: String? = null,
+    lastToolRaw: String? = null,
+    hideInLandscape: Boolean = PanelConfig().hideInLandscape,
+    touchTick: Boolean = PanelConfig().touchTick,
+    holdForTorch: Boolean = PanelConfig().holdForTorch,
+    tallRaw: String? = null,
+    openModeRaw: String? = null,
+    quickSlotsRaw: String? = null,
+    showTelemetry: Boolean = PanelConfig().showTelemetry,
+    showGlyphStrip: Boolean = PanelConfig().showGlyphStrip,
+    showActionRow: Boolean = PanelConfig().showActionRow,
+    layoutLocked: Boolean = PanelConfig().layoutLocked,
+): PanelConfig {
+    val d = PanelConfig()
+    val saved = toolsRaw
+        ?.split(',')
+        ?.mapNotNull { s -> ToolId.entries.firstOrNull { it.name == s.trim() } }
+        ?.distinct()
+        ?.takeIf { it.isNotEmpty() }
+    val tools = when {
+        saved == null -> d.tools
+        version < 2 -> saved + ToolId.roundTwo.filter { it !in saved }
+        else -> saved
+    }
+    val savedTall = tallRaw
+        ?.split(',')
+        ?.mapNotNull { s -> ToolId.entries.firstOrNull { it.name == s.trim() } }
+        ?.toSet()
+        ?.takeIf { it.isNotEmpty() || tallRaw.isEmpty() }
+    val tall = when {
+        savedTall == null -> d.tall
+        version < 2 -> savedTall + ToolId.CONVERTER
+        else -> savedTall
+    }
+    val quickSlots = quickSlotsRaw
+        ?.split(',')
+        ?.mapNotNull { QuickSlot.decode(it.trim()) }
+        ?.takeIf { it.size in 2..5 }
+        ?: d.quickSlots
+    fun <T : Enum<T>> parseEnum(raw: String?, values: List<T>, fallback: T): T =
+        values.firstOrNull { it.name == raw } ?: fallback
+    return PanelConfig(
+        enabled = enabled,
+        side = parseEnum(sideRaw, Side.entries, d.side),
+        handleY = handleY.takeIf { it.isFinite() }?.coerceIn(0.05f, 0.95f) ?: d.handleY,
+        handleLength = handleLength.coerceIn(60, 200),
+        thickness = parseEnum(thicknessRaw, Thickness.entries, d.thickness),
+        idleAlpha = idleAlpha.takeIf { it.isFinite() }?.coerceIn(0.05f, 1.0f) ?: d.idleAlpha,
+        width = width.coerceIn(220, 420),
+        height = height.coerceIn(260, 640),
+        tools = tools,
+        lastTool = parseEnum(lastToolRaw, ToolId.entries, d.lastTool),
+        hideInLandscape = hideInLandscape,
+        touchTick = touchTick,
+        holdForTorch = holdForTorch,
+        tall = tall,
+        openMode = parseEnum(openModeRaw, ShelfOpenMode.entries, d.openMode),
+        quickSlots = quickSlots,
+        showTelemetry = showTelemetry,
+        showGlyphStrip = showGlyphStrip,
+        showActionRow = showActionRow,
+        layoutLocked = layoutLocked,
+    )
+}
 
 data class Place(val name: String, val lat: Double, val lon: Double, val time: Long)
 
@@ -99,13 +247,15 @@ object Settings {
 
     val style = MutableStateFlow(ToolStyle())
     val panel = MutableStateFlow(PanelConfig())
-    val pill = MutableStateFlow(PillConfig())
     val counter = MutableStateFlow(0)
     val counterStep = MutableStateFlow(1)
     val places = MutableStateFlow<List<Place>>(emptyList())
     val compassTarget = MutableStateFlow(-1)
+    val compassLocked = MutableStateFlow<Float?>(null)
     val trueNorth = MutableStateFlow(false)
     val rulerInches = MutableStateFlow(false)
+    /** The Morse box takes taps on a key instead of typing. */
+    val morseTap = MutableStateFlow(false)
     val rulerScale = MutableStateFlow(1f)
     val soundOffset = MutableStateFlow(0f)
     val tunerInstrument = MutableStateFlow(Instrument.CHROMATIC)
@@ -118,68 +268,61 @@ object Settings {
         val p = context.getSharedPreferences("dottools", Context.MODE_PRIVATE)
         prefs = p
         style.value = ToolStyle(
-            accent = enumOr(p.getString("accent", null), Accent.ORANGE),
+            accent = enumOr(p.getString("accent", null), Accent.RED),
+            mode = enumOr(p.getString("mode", null), ThemeMode.NIGHT),
+            surface = enumOr(p.getString("surface", null), SurfaceStyle.TONAL),
             numerals = enumOr(p.getString("numerals", null), Numerals.DOTS),
             rings = enumOr(p.getString("rings", null), Rings.DOTS),
             ground = enumOr(p.getString("ground", null), Ground.BLACK),
             fullLabels = p.getBoolean("fullLabels", true),
+            fullScreenTools = p.getBoolean("fullScreenTools", false),
             feel = enumOr(p.getString("feel", null), Feel.FULL),
         )
-        val d = PanelConfig()
-        val saved = p.getString("p.tools", null)
-            ?.split(',')
-            ?.mapNotNull { s -> ToolId.entries.firstOrNull { it.name == s } }
-            ?.takeIf { it.isNotEmpty() }
         val version = p.getInt("p.version", 0)
-        // A panel set up before round two gets the new tools added at the end, once.
-        val tools = when {
-            saved == null -> d.tools
-            version < 2 -> saved + ToolId.roundTwo.filter { it !in saved }
-            else -> saved
-        }
-        val savedTall = p.getString("p.tall", null)
-            ?.split(',')
-            ?.mapNotNull { s -> ToolId.entries.firstOrNull { it.name == s } }
-            ?.toSet()
-        val tall = when {
-            savedTall == null -> d.tall
-            version < 2 -> savedTall + ToolId.CONVERTER
-            else -> savedTall
-        }
-        panel.value = PanelConfig(
-            enabled = p.getBoolean("p.enabled", d.enabled),
-            side = enumOr(p.getString("p.side", null), d.side),
-            handleY = p.getFloat("p.handleY", d.handleY),
-            handleLength = p.getInt("p.handleLength", d.handleLength),
-            thickness = enumOr(p.getString("p.thickness", null), d.thickness),
-            idleAlpha = p.getFloat("p.idleAlpha", d.idleAlpha),
-            width = p.getInt("p.width", d.width),
-            height = p.getInt("p.height", d.height),
-            tools = tools,
-            lastTool = enumOr(p.getString("p.lastTool", null), d.lastTool),
-            hideInLandscape = p.getBoolean("p.hideLandscape", d.hideInLandscape),
-            touchTick = p.getBoolean("p.touchTick", d.touchTick),
-            holdForTorch = p.getBoolean("p.holdTorch", d.holdForTorch),
-            tall = tall,
+        val migrated = migratePanelConfig(
+            version = version,
+            enabled = p.getBoolean("p.enabled", PanelConfig().enabled),
+            sideRaw = p.getString("p.side", null),
+            handleY = p.getFloat("p.handleY", PanelConfig().handleY),
+            handleLength = p.getInt("p.handleLength", PanelConfig().handleLength),
+            thicknessRaw = p.getString("p.thickness", null),
+            idleAlpha = p.getFloat("p.idleAlpha", PanelConfig().idleAlpha),
+            width = p.getInt("p.width", PanelConfig().width),
+            height = p.getInt("p.height", PanelConfig().height),
+            toolsRaw = p.getString("p.tools", null),
+            lastToolRaw = p.getString("p.lastTool", null),
+            hideInLandscape = p.getBoolean("p.hideLandscape", PanelConfig().hideInLandscape),
+            touchTick = p.getBoolean("p.touchTick", PanelConfig().touchTick),
+            holdForTorch = p.getBoolean("p.holdTorch", PanelConfig().holdForTorch),
+            tallRaw = p.getString("p.tall", null),
+            openModeRaw = p.getString("p.openMode", null),
+            quickSlotsRaw = p.getString("p.quickSlots", null),
+            showTelemetry = p.getBoolean("p.showTelemetry", PanelConfig().showTelemetry),
+            showGlyphStrip = p.getBoolean("p.showGlyphStrip", PanelConfig().showGlyphStrip),
+            showActionRow = p.getBoolean("p.showActionRow", PanelConfig().showActionRow),
+            layoutLocked = p.getBoolean("p.layoutLocked", PanelConfig().layoutLocked),
         )
-        if (version < 2) {
+        panel.value = migrated
+        if (version < 3) {
             p.edit()
-                .putInt("p.version", 2)
-                .putString("p.tools", tools.joinToString(",") { it.name })
-                .putString("p.tall", tall.joinToString(",") { it.name })
+                .putInt("p.version", 3)
+                .putString("p.tools", migrated.tools.joinToString(",") { it.name })
+                .putString("p.tall", migrated.tall.joinToString(",") { it.name })
+                .putString("p.openMode", migrated.openMode.name)
+                .putString("p.quickSlots", migrated.quickSlots.joinToString(",") { it.encode() })
+                .putBoolean("p.showTelemetry", migrated.showTelemetry)
+                .putBoolean("p.showGlyphStrip", migrated.showGlyphStrip)
+                .putBoolean("p.showActionRow", migrated.showActionRow)
+                .putBoolean("p.layoutLocked", migrated.layoutLocked)
                 .apply()
         }
-        val pd = PillConfig()
-        pill.value = PillConfig(
-            enabled = p.getBoolean("pill.enabled", pd.enabled),
-            hideInLandscape = p.getBoolean("pill.hideLandscape", pd.hideInLandscape),
-            yOffsetDp = p.getInt("pill.yOffsetDp", pd.yOffsetDp).coerceIn(-12, 24),
-        )
         counter.value = p.getInt("counter", 0)
         counterStep.value = p.getInt("counterStep", 1)
         compassTarget.value = p.getInt("compassTarget", -1)
+        compassLocked.value = if (p.contains("compassLocked")) p.getFloat("compassLocked", 0f) else null
         trueNorth.value = p.getBoolean("trueNorth", false)
         rulerInches.value = p.getBoolean("rulerInches", false)
+        morseTap.value = p.getBoolean("morseTap", false)
         rulerScale.value = p.getFloat("rulerScale", 1f)
         soundOffset.value = p.getFloat("soundOffset", 0f)
         tunerInstrument.value = enumOr(p.getString("tu.instrument", null), Instrument.CHROMATIC)
@@ -207,16 +350,21 @@ object Settings {
         style.value = s
         edit {
             putString("accent", s.accent.name)
+            putString("mode", s.mode.name)
+            putString("surface", s.surface.name)
             putString("numerals", s.numerals.name)
             putString("rings", s.rings.name)
             putString("ground", s.ground.name)
             putBoolean("fullLabels", s.fullLabels)
+            putBoolean("fullScreenTools", s.fullScreenTools)
             putString("feel", s.feel.name)
         }
     }
 
     fun updatePanel(f: (PanelConfig) -> PanelConfig) {
-        val c = f(panel.value)
+        val c = f(panel.value).let { raw ->
+            raw.copy(quickSlots = raw.quickSlots.take(5).ifEmpty { QuickSlot.defaults })
+        }
         panel.value = c
         edit {
             putBoolean("p.enabled", c.enabled)
@@ -233,16 +381,12 @@ object Settings {
             putBoolean("p.touchTick", c.touchTick)
             putBoolean("p.holdTorch", c.holdForTorch)
             putString("p.tall", c.tall.joinToString(",") { it.name })
-        }
-    }
-
-    fun updatePill(f: (PillConfig) -> PillConfig) {
-        val c = f(pill.value)
-        pill.value = c
-        edit {
-            putBoolean("pill.enabled", c.enabled)
-            putBoolean("pill.hideLandscape", c.hideInLandscape)
-            putInt("pill.yOffsetDp", c.yOffsetDp)
+            putString("p.openMode", c.openMode.name)
+            putString("p.quickSlots", c.quickSlots.joinToString(",") { it.encode() })
+            putBoolean("p.showTelemetry", c.showTelemetry)
+            putBoolean("p.showGlyphStrip", c.showGlyphStrip)
+            putBoolean("p.showActionRow", c.showActionRow)
+            putBoolean("p.layoutLocked", c.layoutLocked)
         }
     }
 
@@ -261,9 +405,21 @@ object Settings {
         edit { putInt("compassTarget", i) }
     }
 
+    fun setCompassLocked(deg: Float?) {
+        compassLocked.value = deg
+        edit {
+            if (deg == null) remove("compassLocked") else putFloat("compassLocked", deg)
+        }
+    }
+
     fun setTrueNorth(v: Boolean) {
         trueNorth.value = v
         edit { putBoolean("trueNorth", v) }
+    }
+
+    fun setMorseTap(v: Boolean) {
+        morseTap.value = v
+        edit { putBoolean("morseTap", v) }
     }
 
     fun setRulerInches(v: Boolean) {
